@@ -84,7 +84,7 @@ export function uid(): string {
 /** Sleutel om te herkennen of een favoriete maaltijd precies deze producten bevat. */
 export function itemsKey(items: FavMealItem[]): string {
   return items
-    .map((i) => `${i.food.id}@${Math.round(i.grams)}`)
+    .map((i) => `${i.food.id}@${Math.round(i.grams * 10) / 10}`)
     .sort()
     .join('|');
 }

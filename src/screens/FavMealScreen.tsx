@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { TextInput, View } from 'react-native';
-import { forGrams, nl, parseNumber, sumNutrition } from '../logic/calc';
+import { amt, forGrams, nl, parseNumber, sumNutrition } from '../logic/calc';
 import { unitOf } from '../logic/off';
 import { mealForNow, useApp } from '../store';
 import type { FavMealItem } from '../store';
@@ -112,7 +112,7 @@ export function FavMealScreen({ id }: { id: string }) {
 }
 
 function ItemRow({ item, onGrams, onRemove }: { item: FavMealItem; onGrams: (g: number) => void; onRemove: () => void }) {
-  const [text, setText] = useState(String(Math.round(item.grams)));
+  const [text, setText] = useState(amt(item.grams));
   const u = unitOf(item.food);
   const n = parseNumber(text);
   const ok = n != null && n > 0 && n <= 5000;

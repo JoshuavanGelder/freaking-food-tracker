@@ -94,3 +94,17 @@ test('getallen invoeren zoals mensen typen', () => {
   assert.equal(parseNumber(''), null);
   assert.equal(parseNumber('abc'), null);
 });
+
+test('hoeveelheden met decimalen: 1,5 g per pepernoot', async () => {
+  const { amt, round1, parseNumber: pn } = await import('./calc.ts');
+  const { amountText, portionCount } = await import('./off.ts');
+  assert.equal(pn('1,5'), 1.5);
+  assert.equal(pn('1.5'), 1.5);
+  assert.equal(amt(1.5), '1,5');
+  assert.equal(amt(10), '10');
+  assert.equal(round1(1.54), 1.5);
+  const pepernoot = { id: 'own:pepernoot', name: 'Pepernoot', source: 'own', unit: 'g', servingG: 1.5, servingLabel: '1 pepernoot', per: { kcal: 450, e: 5, k: 75, v: 14 } } as any;
+  assert.equal(portionCount(pepernoot, 15), 10);
+  assert.equal(amountText(pepernoot, 15), '10× pepernoot · 15 g');
+  assert.equal(amountText(pepernoot, 4.5), '3× pepernoot · 4,5 g');
+});

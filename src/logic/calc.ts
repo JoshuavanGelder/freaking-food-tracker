@@ -297,6 +297,16 @@ export function parseNumber(text: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** Hoeveelheid (gram, ml, portiegrootte) met hoogstens één decimaal: 1,5 / 10 / 22,5. */
+export function amt(x: number): string {
+  return x.toLocaleString('nl-NL', { maximumFractionDigits: 1 });
+}
+
+/** Rondt een hoeveelheid af op 0,1 (gram of ml). */
+export function round1(x: number): number {
+  return Math.round(x * 10) / 10;
+}
+
 export function nl(x: number, decimals = 0): string {
   return x.toLocaleString('nl-NL', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 }

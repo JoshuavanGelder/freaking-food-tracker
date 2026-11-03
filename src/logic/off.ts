@@ -329,7 +329,7 @@ export function amountText(food: Food, amount: number): string {
   if (food.id.startsWith('summary:')) return 'dagtotaal';
   const u = unitOf(food);
   const count = portionCount(food, amount);
-  const base = `${fmt(amount)} ${u}`;
+  const base = `${fmt(amount, 1)} ${u}`;
   if (count == null) return base;
   const what = food.servingLabel && /^1\s/.test(food.servingLabel) ? food.servingLabel.replace(/^1\s+/, '') : 'portie';
   return `${fmt(count, 1)}× ${what} · ${base}`;

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { Friend, FriendDay, FriendEntry, friendDays, friendEntries, friendFavorites, friendWeights, removeFriend, shares } from '../cloud';
-import { addDays, dateKey, formatLong, formatShort, nl } from '../logic/calc';
+import { addDays, dateKey, formatLong, formatShort, amt, nl } from '../logic/calc';
 import { FriendFavorites, mealKcal } from '../logic/friends';
 import { Food } from '../logic/off';
 import { amountText } from '../logic/off';
@@ -141,7 +141,7 @@ export function FriendScreen({ friend }: { friend: Friend }) {
                         <Row key={i} style={{ justifyContent: 'space-between', gap: 8 }}>
                           <T size={13} color={C.muted} style={{ flex: 1 }}>
                             {e.name}
-                            {e.brand ? ` (${e.brand})` : ''} · {nl(e.grams)} {e.unit}
+                            {e.brand ? ` (${e.brand})` : ''} · {amt(e.grams)} {e.unit}
                           </T>
                           <T size={13} color={C.muted}>
                             {nl(e.kcal)}

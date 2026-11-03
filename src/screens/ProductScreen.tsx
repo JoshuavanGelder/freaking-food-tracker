@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
-import { forGrams, nl, parseNumber, sumNutrition } from '../logic/calc';
+import { amt, forGrams, nl, parseNumber, round1, sumNutrition } from '../logic/calc';
 import { Food, portionCount, unitOf, withSavedServing } from '../logic/off';
 import { MeasureId, measureById, measureCount, measureSize, measuresFor, withMeasure } from '../logic/measures';
 import { MealId, mealLabel, useApp } from '../store';
@@ -38,9 +38,9 @@ export function ProductScreen({
   const start = initial ?? food.servingG ?? 100;
   const startCount = portionCount(food, start);
   const [mode, setMode] = useState<'portie' | 'maat' | 'gram'>(food.servingG && (initial == null || startCount != null) ? 'portie' : 'gram');
-  const [text, setText] = useState(String(Math.round(start)));
+  const [text, setText] = useState(amt(round1(start)));
   const [countText, setCountText] = useState(fmtCount(startCount ?? 1));
-  const [sizeText, setSizeText] = useState(food.servingG ? String(Math.round(food.servingG)) : '');
+  const [sizeText, setSizeText] = useState(food.servingG ? amt(food.servingG) : '');
 
   // Keukenmaten: eetlepel, theelepel, glas ... met een grootte die je per product kunt aanpassen.
   const maten = measuresFor(unitOf(food));
@@ -52,12 +52,12 @@ export function ProductScreen({
   const mSize = parseNumber(mSizeText);
   const mSizeOk = mSize != null && mSize > 0 && mSize <= 1000;
   const mCount = parseNumber(mCountText);
-  const mCountOk = mCount != null && mCount > 0 && mCount <= 50;
+  const mCountOk = mCount != null && mCount > 0 && mCount <= 500;
 
   const size = parseNumber(sizeText);
   const sizeOk = size != null && size > 0 && size <= 5000;
   const count = parseNumber(countText);
-  const countOk = count != null && count > 0 && count <= 50;
+  const countOk = count != null && count > 0 && count <= 500;
   const parsed =
     mode === 'portie'
       ? sizeOk && countOk
@@ -86,7 +86,7 @@ export function ProductScreen({
 
   const u = unitOf(food);
   const word = u === 'ml' ? 'ml' : 'gram';
-  const setG = (v: number) => setText(String(Math.max(0, Math.round(v))));
+  const setG = (v: number) => setText(amt(Math.max(0, round1(v))));
   const setCount = (v: number) => setCountText(fmtCount(Math.max(0.5, Math.round(v * 2) / 2)));
   const setMCount = (v: number) => setMCountText(fmtCount(Math.max(0.5, Math.round(v * 2) / 2)));
   const pickMeasure = (id: MeasureId) => {
@@ -105,12 +105,12 @@ export function ProductScreen({
   const presets: { label: string; g: number }[] = [];
   if (food.servingG) {
     presets.push({
-      label: food.servingLabel ? `${food.servingLabel} · ${nl(food.servingG)} ${u}` : `Portie · ${nl(food.servingG)} ${u}`,
+      label: food.servingLabel ? `${food.servingLabel} · ${amt(food.servingG)} ${u}` : `Portie · ${amt(food.servingG)} ${u}`,
       g: food.servingG,
     });
   }
   const last = state.lastPortion[food.id];
-  if (last && !presets.some((p) => Math.round(p.g) === Math.round(last))) presets.push({ label: `Vorige · ${nl(last)} ${u}`, g: last });
+  if (last && !presets.some((p) => round1(p.g) === round1(last))) presets.push({ label: `Vorige · ${amt(last)} ${u}`, g: last });
   if (!presets.some((p) => Math.round(p.g) === 100)) presets.push({ label: `100 ${u}`, g: 100 });
   if (food.packageG && food.packageG <= 1000 && !presets.some((p) => Math.round(p.g) === Math.round(food.packageG!))) {
     presets.push({ label: `Hele verpakking · ${nl(food.packageG)} ${u}`, g: food.packageG });
@@ -120,8 +120,8 @@ export function ProductScreen({
     if (!valid) return;
     // Nieuwe portiegrootte onthouden voor dit product.
     let f = food;
-    if (mode === 'portie' && sizeOk && Math.round(size!) !== Math.round(food.servingG ?? -1)) {
-      f = { ...food, servingG: size!, servingLabel: undefined };
+    if (mode === 'portie' && sizeOk && round1(size!) !== round1(food.servingG ?? -1)) {
+      f = { ...food, servingG: round1(size!), servingLabel: undefined };
       actions.saveFood(f);
     }
     // Een aangepaste grootte van een keukenmaat onthouden voor dit product.
@@ -231,7 +231,7 @@ export function ProductScreen({
                   accessibilityLabel={`Portiegrootte in ${word}`}
                   value={sizeText}
                   onChangeText={setSizeText}
-                  keyboardType="number-pad"
+                  keyboardType="decimal-pad"
                   placeholder="?"
                   placeholderTextColor={C.warn}
                   style={{
@@ -259,7 +259,7 @@ export function ProductScreen({
               </T>
             ) : (
               <T size={13} color={C.muted}>
-                Samen {nl(g)} {u}
+                Samen {amt(g)} {u}
               </T>
             )}
           </>
@@ -319,10 +319,10 @@ export function ProductScreen({
               {!mSizeOk
                 ? `Vul in hoeveel ${word} dat is.`
                 : food.measures?.[measure.id] != null
-                  ? `Samen ${nl(g)} ${u} · jouw maat voor dit product`
+                  ? `Samen ${amt(g)} ${u} · jouw maat voor dit product`
                   : u === 'g'
-                    ? `Samen ${nl(g)} ${u} · een schatting: een lepel suiker weegt minder dan een lepel honing. Pas het aan, dan onthoudt de app het voor dit product.`
-                    : `Samen ${nl(g)} ${u}`}
+                    ? `Samen ${amt(g)} ${u} · een schatting: een lepel suiker weegt minder dan een lepel honing. Pas het aan, dan onthoudt de app het voor dit product.`
+                    : `Samen ${amt(g)} ${u}`}
             </T>
           </>
         ) : (
@@ -335,11 +335,11 @@ export function ProductScreen({
               unit={word}
               label={`Hoeveelheid in ${word}`}
               ok={valid}
-              keyboardType="number-pad"
+              keyboardType="decimal-pad"
             />
             <Row style={{ gap: 8, flexWrap: 'wrap' }}>
               {presets.map((p) => (
-                <Chip key={p.label} wide label={p.label} on={Math.round(p.g) === Math.round(g)} onPress={() => setG(p.g)} />
+                <Chip key={p.label} wide label={p.label} on={round1(p.g) === round1(g)} onPress={() => setG(p.g)} />
               ))}
             </Row>
           </>

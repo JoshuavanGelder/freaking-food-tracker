@@ -43,7 +43,7 @@ export function ManualScreen({
   const [satFat, setSatFat] = useState(start(base?.per.satFat));
   const [sugar, setSugar] = useState(start(base?.per.sugar));
   const [salt, setSalt] = useState(start(base ? saltOf(base.per) : undefined, 2));
-  const [serving, setServing] = useState(start(base?.servingG, 0));
+  const [serving, setServing] = useState(start(base?.servingG));
   const [unit, setUnit] = useState<Unit>(base?.unit ?? 'g');
   const [tried, setTried] = useState(false);
 
@@ -77,7 +77,7 @@ export function ManualScreen({
         ...(base?.per.micro ? { micro: base.per.micro } : {}),
       },
       servingG,
-      servingLabel: servingG && base?.servingG && Math.round(base.servingG) === Math.round(servingG) ? base.servingLabel : undefined,
+      servingLabel: servingG && base?.servingG && Math.round(base.servingG * 10) === Math.round(servingG * 10) ? base.servingLabel : undefined,
       packageG: base?.packageG,
       unit,
       barcode: code,
