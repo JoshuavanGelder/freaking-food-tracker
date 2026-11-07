@@ -19,7 +19,7 @@ import type { DropZone } from '../logic/dragdrop';
 export function TodayScreen() {
   const { state, actions } = useApp();
   const nav = useNav();
-  const goal = useGoal();
+  const goal = useGoal(nav.day);
   const [open, setOpen] = useState<MealId | null>(null);
   // Slepen: van welke maaltijd, en boven welke maaltijd hangt het product nu.
   const [drag, setDrag] = useState<{ from: MealId; hover: string | null } | null>(null);
@@ -59,7 +59,7 @@ export function TodayScreen() {
             ? 'Overmorgen'
             : formatShort(day);
   const future = day > today;
-  const fiberGoal = state.goals.fiberGoal || 30;
+  const fiberGoal = goal.fiber;
   const macros = [
     { name: 'Eiwit', eaten: totals.e, goal: goal.grams.e, color: C.protein },
     { name: 'Koolh.', eaten: totals.k, goal: goal.grams.k, color: C.carbs },

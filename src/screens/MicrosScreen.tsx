@@ -46,9 +46,9 @@ type Range = 'dag' | 'week';
 export function MicrosScreen({ date }: { date: string }) {
   const { state } = useApp();
   const nav = useNav();
-  const goal = useGoal();
   const [range, setRange] = useState<Range>('dag');
   const [day, setDay] = useState(date);
+  const goal = useGoal(day);
   const [open, setOpen] = useState<string | null>(null);
   const today = dateKey(new Date());
 

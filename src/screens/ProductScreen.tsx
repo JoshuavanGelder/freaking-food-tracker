@@ -30,7 +30,7 @@ export function ProductScreen({
 }) {
   const { state, actions } = useApp();
   const nav = useNav();
-  const goal = useGoal();
+  const goal = useGoal(date);
   // Oudere NEVO-producten (uit recent of favorieten) krijgen de micro's alsnog.
   // Een eerder aangepaste portiegrootte (en keukenmaat) van dit product blijft bewaard.
   const saved = state.foods[routeFood.id];
@@ -379,7 +379,7 @@ export function ProductScreen({
             Die dag: eiwit {nl(dayTotals.e + n.e)}/{nl(goal.grams.e)} g · koolh. {nl(dayTotals.k + n.k)}/{nl(goal.grams.k)} g
           </T>
           <T size={13} color={C.soft}>
-            vet {nl(dayTotals.v + n.v)}/{nl(goal.grams.v)} g · vezels {nl((dayTotals.fiber ?? 0) + (n.fiber ?? 0))}/{nl(state.goals.fiberGoal || 30)} g
+            vet {nl(dayTotals.v + n.v)}/{nl(goal.grams.v)} g · vezels {nl((dayTotals.fiber ?? 0) + (n.fiber ?? 0))}/{nl(goal.fiber)} g
           </T>
         </View>
       ) : null}

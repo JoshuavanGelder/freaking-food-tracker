@@ -5,6 +5,7 @@ import type { Food } from './logic/off';
 import type { ImportEntry } from './logic/importer';
 import { BackupState, mergeBackup } from './logic/backup';
 import type { SyncState } from './logic/sync';
+import { applyFrom, plainGoals, recordChange } from './logic/goalhistory';
 import { DefaultItem, WeekdayDefaults, defaultFromDay, markDone, weekdayOf } from './logic/dayplan';
 
 export type MealId = 'ontbijt' | 'lunch' | 'diner' | 'snacks';
@@ -92,6 +93,8 @@ export function itemsKey(items: FavMealItem[]): string {
 type Actions = {
   setProfile: (p: Profile, targetWeight?: number, startWeight?: number) => void;
   setGoals: (patch: Partial<Goals>) => void;
+  /** Laat de huidige doelen ingaan op deze datum (ook in het verleden); eerdere dagen houden hun oude doel. */
+  setGoalsFrom: (date: string) => void;
   addEntry: (date: string, meal: MealId, food: Food, grams: number) => void;
   updateEntry: (id: string, grams: number) => void;
   removeEntry: (id: string) => void;
@@ -169,14 +172,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             const today = dateKey(new Date());
             weights = [...s.weights.filter((w) => w.date !== today), { date: today, kg: startWeight }];
           }
+          const next = targetWeight != null ? { ...plainGoals(s.goals), targetWeight } : plainGoals(s.goals);
           return {
             ...s,
             profile: p,
             weights,
-            goals: targetWeight != null ? { ...s.goals, targetWeight } : s.goals,
+            goals: recordChange(s.profile, s.goals, p, next, dateKey(new Date())),
           };
         }),
-      setGoals: (patch) => setState((s) => ({ ...s, goals: { ...s.goals, ...patch } })),
+      setGoals: (patch) =>
+        setState((s) => {
+          const { since: _s, history: _h, ...plainPatch } = patch;
+          const next = { ...plainGoals(s.goals), ...plainPatch };
+          return { ...s, goals: recordChange(s.profile, s.goals, s.profile, next, dateKey(new Date())) };
+        }),
+      setGoalsFrom: (date) => setState((s) => ({ ...s, goals: applyFrom(s.goals, date) })),
       addEntry,
       updateEntry: (id, grams) =>
         setState((s) => {

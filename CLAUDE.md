@@ -57,6 +57,13 @@ te volgen en gewicht bij te houden. Eigenaar: Joshua van Gelder (Nederlands; ant
   per datum dat er gekozen is (oude dagen worden opgeruimd). `DayDefaultCard` bewaart/vervangt/wist de standaard van een
   weekdag (met bevestiging in de kaart zelf, geen Alert). Beide velden zitten in de cloud-`library` (sync.ts, per weekdag wint
   lokaal) en in de reservekopie (backup.ts, bestaande weekdagen blijven staan).
+- Dagdoel per dag (`src/logic/goalhistory.ts`, getest): een wijziging van doelen of profiel geldt pas vanaf die dag. `Goals.since`
+  = startdatum van de huidige instellingen, `Goals.history` = oudere perioden `{from, profile, goals}` (eerste = `BEGIN`
+  '0000-01-01'). `setGoals`/`setProfile` lopen via `recordChange` (zelfde dag = periode bijwerken). `useGoal(day)` neemt de
+  instellingen én het gewicht (`weightOn`) van die dag; zonder `day` = huidig (Doelen, Gewicht, `targetOf` voor vrienden).
+  Met terugwerkende kracht: kaart "Geldt vanaf" op Doelen → `setGoalsFrom(datum)` (`applyFrom`: perioden vanaf die datum
+  vervallen). Staat in `goals`, dus gaat vanzelf mee in sync, export en reservekopie. Bestaande dagen van vóór deze versie
+  hebben geen geschiedenis: die krijgen het doel dat gold bij de eerste wijziging na de update.
 - Slepen tussen maaltijden (op Vandaag): in een uitgeklapte maaltijd heeft elk product links een greep (`src/screens/DragEntry.tsx`,
   `PanResponder` + `Animated`, geen extra pakketten). Greep vasthouden en slepen: de rij volgt de vinger, de maaltijd eronder licht op
   (`drag` in TodayScreen); loslaten verplaatst het product (`actions.moveEntry`, zelfde dag en hoeveelheid; meal zit in `entryHash`,

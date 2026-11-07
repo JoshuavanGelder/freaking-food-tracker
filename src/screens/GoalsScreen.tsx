@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
-import { GoalMode, MACRO_PLANS, activityLabel, nl, parseNumber, splitTotal } from '../logic/calc';
+import { GoalMode, MACRO_PLANS, activityLabel, addDays, dateKey, formatDate, formatLong, nl, parseNumber, splitTotal } from '../logic/calc';
+import { BEGIN, currentSince } from '../logic/goalhistory';
 import { useApp } from '../store';
 import { useNav } from '../nav';
 import { useGoal } from '../useGoal';
@@ -9,7 +10,7 @@ import { ExportSection } from './ExportSection';
 import { UpdateSection } from './UpdateCard';
 import { cloudConfigured, useCloudStatus } from '../cloud';
 import { C } from '../theme';
-import { Button, Card, Chip, Field, H1, MacroTile, Row, Screen, Segmented, T } from '../ui';
+import { Button, Card, Chip, Field, H1, IconButton, MacroTile, Row, Screen, Segmented, T } from '../ui';
 
 export function GoalsScreen() {
   const cloud = useCloudStatus();
@@ -136,6 +137,8 @@ export function GoalsScreen() {
         </T>
       </Card>
 
+      <SinceCard />
+
       <Card>
         <Row style={{ justifyContent: 'space-between' }}>
           <T size={14} weight="semibold" color={C.muted}>
@@ -218,5 +221,68 @@ function Line({ label, value }: { label: string; value: string }) {
         {value}
       </T>
     </Row>
+  );
+}
+
+/** Vanaf welke dag de huidige doelen gelden; eerdere dagen houden hun eigen doel. */
+function SinceCard() {
+  const { state, actions } = useApp();
+  const goal = useGoal();
+  const today = dateKey(new Date());
+  const since = currentSince(state.goals);
+  const [pick, setPick] = useState<string | null>(null);
+  if (!goal) return null;
+
+  const older = (state.goals.history ?? []).some((p) => pick != null && p.from < pick);
+  const clamp = (d: string) => (d > today ? today : d);
+  const apply = (d: string) => {
+    actions.setGoalsFrom(d);
+    setPick(null);
+  };
+
+  return (
+    <Card>
+      <T size={14} weight="semibold" color={C.muted}>
+        Geldt vanaf
+      </T>
+      <T size={15} weight="semibold">
+        {since ? (since === today ? `Vandaag (${formatDate(since, false)})` : formatLong(since)) : 'Alle dagen'}
+      </T>
+      <T size={13} color={C.muted}>
+        {since
+          ? 'Dagen daarvoor houden het doel dat toen gold.'
+          : 'Pas je je doel of profiel aan, dan geldt dat vanaf die dag. Eerdere dagen houden hun oude doel.'}
+      </T>
+      {pick == null ? (
+        <Button small variant="outline" label="Andere startdatum kiezen" onPress={() => setPick(since ?? today)} />
+      ) : (
+        <>
+          <Row style={{ justifyContent: 'space-between', marginHorizontal: -8 }}>
+            <IconButton icon="back" label="Dag eerder" onPress={() => setPick(addDays(pick, -1))} color={C.ink} />
+            <T weight="semibold">{formatLong(pick)}</T>
+            <IconButton
+              icon="forward"
+              label="Dag later"
+              onPress={() => setPick(clamp(addDays(pick, 1)))}
+              color={pick < today ? C.ink : C.line}
+            />
+          </Row>
+          <Row style={{ gap: 8 }}>
+            <Button small variant="ghost" label="Week eerder" onPress={() => setPick(addDays(pick, -7))} style={{ flex: 1 }} />
+            <Button small variant="ghost" label="Week later" onPress={() => setPick(clamp(addDays(pick, 7)))} style={{ flex: 1 }} />
+          </Row>
+          <T size={13} color={C.muted}>
+            {older
+              ? `Vanaf ${formatDate(pick, false)} gelden je huidige doelen (nu ${nl(goal.result.goal)} kcal). Dagen daarvoor houden hun eigen doel.`
+              : `Er is geen ouder doel bewaard van vóór ${formatDate(pick, false)}, dus je huidige doelen gaan voor alle dagen gelden.`}
+          </T>
+          <Row style={{ gap: 8 }}>
+            <Button small variant="outline" label="Annuleren" onPress={() => setPick(null)} style={{ flex: 1 }} />
+            <Button small label="Toepassen" onPress={() => apply(pick)} style={{ flex: 1 }} />
+          </Row>
+          <Button small variant="ghost" label="Voor alle dagen laten gelden" onPress={() => apply(BEGIN)} />
+        </>
+      )}
+    </Card>
   );
 }

@@ -25,6 +25,9 @@ export type Goals = {
   custom: MacroSplit;
   /** Vezeldoel in gram per dag. */
   fiberGoal: number;
+  /** Vanaf deze datum gelden deze doelen; eerdere dagen gebruiken `history` (zie goalhistory.ts). */
+  since?: string;
+  history?: { from: string; profile: Profile; goals: Omit<Goals, 'since' | 'history'> }[];
 };
 
 export type Per100 = {
