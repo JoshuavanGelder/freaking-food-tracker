@@ -49,3 +49,43 @@ test('foute import geeft een duidelijke melding', () => {
   const bad = parseImport(JSON.stringify({ ...sample, items: [{ meal: 'brunch', name: 'x', amount: 1, kcal: 1 }] }));
   assert.equal(bad.ok, false);
 });
+
+test('verzadigd vet, suikers, zout en alleen-porties (screenshot zonder gewicht)', () => {
+  const r = parseImport(
+    JSON.stringify({
+      ...sample,
+      items: [
+        {
+          meal: 'diner',
+          name: 'Maaltijd van screenshot',
+          amount: 100,
+          kcal: 1118,
+          e: 47.9,
+          k: 104,
+          v: 56,
+          fiber: 8.4,
+          satFat: 13,
+          sugar: 10,
+          salt: 4.03,
+          portions: 1,
+          portionLabel: '1 portie',
+          servingOnly: true,
+        },
+      ],
+    }),
+  );
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  const [e] = toEntries(r.file);
+  assert.equal(e.food.per.kcal, 1118);
+  assert.equal(e.food.per.satFat, 13);
+  assert.equal(e.food.per.sugar, 10);
+  assert.equal(e.food.per.salt, 4.03);
+  assert.equal(e.food.servingG, 100);
+  assert.equal(e.food.servingOnly, true);
+  assert.equal(e.grams, 100);
+  // zonder deze velden blijft alles zoals het was
+  const [plain] = toEntries(parseImport(JSON.stringify(sample)).ok ? (parseImport(JSON.stringify(sample)) as any).file : null);
+  assert.equal(plain.food.per.satFat, undefined);
+  assert.equal(plain.food.servingOnly, undefined);
+});

@@ -7,6 +7,8 @@
 //      de logincontrole — en weigert boven de daglimiet (foto's en beschrijvingen samen);
 //   2. vraagt Gemini om een lijst onderdelen met (geschatte) grammen (vast JSON-schema);
 //   3. geeft die lijst terug. De foto wordt nergens bewaard.
+// Bij een foto van een etiket of een screenshot met voedingswaarden neemt de AI de getallen over (etiket: true,
+// per 100 g of per portie) in plaats van te schatten.
 //
 // Instellingen (Supabase → Edge Functions → Secrets):
 //   GEMINI_API_KEY      verplicht, sleutel uit Google AI Studio (nooit in de app of de repo)
@@ -31,7 +33,9 @@ const FIELDS = `Per onderdeel:
 - portie: hoe de hoeveelheid in gewone woorden heet, bijv. "2 stuks", "1 bord", "1 glas", "2 sneetjes", "1 eetlepel", of een lege tekst.
 - eenheid: "g" of "ml".
 - zekerheid: "hoog", "midden" of "laag" over de hoeveelheid.
-- kcal, eiwit, koolhydraten, vet: jouw schatting per 100 g (of 100 ml), alleen als reserve.
+- kcal, eiwit, koolhydraten, vet: jouw schatting per 100 g (of 100 ml), alleen als reserve. Bij een etiket: de getallen van het etiket (zie hieronder).
+- etiket: true als je de voedingswaarden van dit onderdeel overneemt van een etiket, voedingswaardetabel of screenshot; anders false.
+- per_portie, vezels, verzadigd_vet, suikers, zout: alleen bij een etiket (zie hieronder); anders weglaten.
 
 Verder:
 - titel: korte naam voor de hele maaltijd, bijv. "Rijst met kip en broccoli" of "Kiwi's en banaan".
@@ -44,7 +48,25 @@ Krijg je meerdere foto's, dan horen ze bij één maaltijd of één eetmoment. Zi
 
 ${FIELDS.replace('GRAM_REGEL', 'gram: geschatte hoeveelheid die op de foto te zien is, in gram (dranken in ml). Gebruik bord (meestal 26 cm), bestek, glas of hand als maat.')}
 Is er geen eten of drinken te zien, geef dan een lege lijst en zeg dat in opmerking.
-Hoeveelheden of producten in de hint van de gebruiker gaan altijd voor op wat je zelf schat.`;
+Hoeveelheden of producten in de hint van de gebruiker gaan altijd voor op wat je zelf schat.
+
+ETIKET OF SCREENSHOT MET VOEDINGSWAARDEN
+Staat er een voedingswaardetabel, een etiket, een menukaart met voedingswaarden of een screenshot met voedingswaarden op
+(bijv. uit een bezorg- of restaurantapp of van een webshop), schat dan niets maar neem de getallen precies over:
+- Eén onderdeel per product of gerecht waarvan de waarden er staan, met etiket: true en zekerheid "hoog". Geen verborgen_vet.
+- naam: de productnaam op de foto, of anders uit de hint. Staat er nergens een naam, gebruik dan "Product van etiket" en zeg in
+  opmerking dat de gebruiker de naam kan aanpassen. titel: dezelfde naam.
+- Staat er een kolom per 100 g (of 100 ml): neem die kolom over (kcal, eiwit, koolhydraten, vet, vezels, verzadigd_vet, suikers,
+  zout), per_portie: false. gram: wat de gebruiker in de hint zegt te eten; anders de portiegrootte op het etiket; anders 100.
+  portie: bijv. "1 portie" of "1 reep" als je de portiegrootte van het etiket gebruikt.
+- Staan er alleen waarden per portie, per stuk of voor het hele gerecht: neem die over, per_portie: true. gram: het gewicht van
+  die portie als dat erbij staat (bijv. "Serving size: 350 g"), anders 0. portie: "1 portie" (of "1 stuk", "1 pizza").
+- Energie altijd in kcal, nooit in kJ. Staat er alleen kJ, deel dan door 4,184.
+- Lees de cijfers zorgvuldig. Een punt kan een duizendtal zijn ("1.118 Kcal" is 1118 kcal), een komma is een decimaal
+  ("47,9g" is 47,9). Percentages (% RI, % DV, % dagelijkse behoefte) neem je niet over.
+- "Waarvan verzadigd" of "verzadigde vetzuren" is verzadigd_vet, "waarvan suikers" is suikers.
+- Een waarde die er niet staat laat je weg; vul geen 0 in tenzij er 0 staat.
+- Zie je naast het etiket ook gewoon eten zonder etiket, schat dat dan zoals hierboven (etiket: false).`;
 
 const TEXT_PROMPT = `Je bent de voedingsassistent van een Nederlandse calorie-app. De gebruiker beschrijft in eigen woorden wat hij at of dronk,
 bijvoorbeeld "2 kiwi's en een banaan" of "bord spaghetti bolognese en een glas cola". Maak daar een lijst van (maximaal 20 onderdelen).
@@ -75,6 +97,12 @@ const SCHEMA = {
           eiwit: { type: 'NUMBER' },
           koolhydraten: { type: 'NUMBER' },
           vet: { type: 'NUMBER' },
+          etiket: { type: 'BOOLEAN' },
+          per_portie: { type: 'BOOLEAN' },
+          vezels: { type: 'NUMBER' },
+          verzadigd_vet: { type: 'NUMBER' },
+          suikers: { type: 'NUMBER' },
+          zout: { type: 'NUMBER' },
         },
         required: ['naam', 'zoekterm', 'gram', 'eenheid', 'zekerheid', 'kcal', 'eiwit', 'koolhydraten', 'vet'],
       },

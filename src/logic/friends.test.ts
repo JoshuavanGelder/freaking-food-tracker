@@ -82,3 +82,11 @@ test('favorieten: onbekende bron en vreemde velden worden rechtgezet', () => {
   assert.deepEqual(parseFriendFavorites(null), { foods: [], meals: [] });
   assert.deepEqual(parseFriendFavorites('rommel'), { foods: [], meals: [] });
 });
+
+test('favorieten: product alleen in porties mag meer dan 1000 kcal hebben', () => {
+  const big = { per: { kcal: 1118, e: 48, k: 104, v: 56 }, servingG: 100, servingOnly: true };
+  assert.equal(cleanFood(food(big))?.servingOnly, true);
+  assert.equal(cleanFood(food({ ...big, servingOnly: false })), null);
+  // zonder portiegewicht klopt "alleen in porties" niet
+  assert.equal(cleanFood(food({ per: { kcal: 300, e: 1, k: 1, v: 1 }, servingOnly: true }))?.servingOnly, undefined);
+});

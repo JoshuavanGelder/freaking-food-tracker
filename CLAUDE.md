@@ -120,6 +120,13 @@ te volgen en gewicht bij te houden. Eigenaar: Joshua van Gelder (Nederlands; ant
   toevoegen aan een maaltijd (`addFavMealTo`) en eventueel als favoriete maaltijd. Foto wordt niet bewaard.
   Functie uitrollen: Supabase-koppeling `deploy_edge_function` (verify_jwt false) werkt wel; kopie staat in de repo.
   gemini-3.5-flash geeft soms 503 (druk); de functie valt dan terug op het volgende model (zie logs `function_logs`).
+  Etiket of screenshot met voedingswaarden (bijv. bezorgapp): de AI neemt de getallen over (`etiket: true`, `per_portie`,
+  extra `vezels`/`verzadigd_vet`/`suikers`/`zout`). `labelItem` in photofood.ts: per 100 g zo overnemen; per portie mét gewicht
+  omrekenen; per portie zónder gewicht (of > 900 kcal/100 g) → `servingOnly`. `labelFood` maakt product `label:<naam>-<kcal>`
+  (bron "Van etiket", gaat vóór NEVO); naam aanpasbaar in het controlescherm (`renameLabel`).
+- `Food.servingOnly` (alleen in porties): waarden per portie, `servingG` = rekengewicht 100. `amountText` toont alleen "1× portie",
+  ProductScreen alleen porties (geen gram/keukenmaat), ManualScreen bewerkt waarden per portie, `cleanFood` (vrienden) staat dan
+  tot 20000 kcal toe. Import (`fft-import`) kent ook `satFat`, `sugar`, `salt` en `servingOnly`.
 - `modules/barcode-photo`: lokale Expo-module met zxing-cpp voor de fotoscan.
 - Schermen in `src/screens/`, UI-bouwstenen in `src/ui.tsx`, kleuren/fonts in `src/theme.ts` (accent #15803D).
 

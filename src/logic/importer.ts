@@ -16,8 +16,14 @@ export type ImportItem = {
   k?: number;
   v?: number;
   fiber?: number;
+  /** Verzadigd vet, suikers en zout in gram (voor de gelogde hoeveelheid). */
+  satFat?: number;
+  sugar?: number;
+  salt?: number;
   portions?: number;
   portionLabel?: string;
+  /** Gewicht onbekend: `amount` is een rekengewicht, de app toont alleen het aantal porties. */
+  servingOnly?: boolean;
   /** Andere datum dan die van het bestand. */
   date?: string;
   /** Alleen een dagtotaal, zonder losse producten (komt niet in Recent/Eigen). */
@@ -70,6 +76,8 @@ export function parseImport(text: string): { ok: true; file: ImportFile } | { ok
   return { ok: true, file: raw as ImportFile };
 }
 
+const opt = (x: unknown, f: number): number | undefined => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x * f : undefined);
+
 /** Zet een importregel om naar een product (per 100) plus de gelogde hoeveelheid. */
 export function toEntries(file: ImportFile): ImportEntry[] {
   return file.items.map((it) => {
@@ -85,12 +93,16 @@ export function toEntries(file: ImportFile): ImportEntry[] {
         k: (it.k ?? 0) * f,
         v: (it.v ?? 0) * f,
         fiber: it.fiber != null ? it.fiber * f : undefined,
+        satFat: opt(it.satFat, f),
+        sugar: opt(it.sugar, f),
+        salt: opt(it.salt, f),
       },
       unit: it.unit ?? 'g',
       servingG: it.portions && it.portions > 0 ? it.amount / it.portions : undefined,
       servingLabel: it.portionLabel,
       source: 'eigen',
     };
+    if (it.servingOnly === true && food.servingG) food.servingOnly = true;
     return { date, meal: it.meal, food, grams: it.amount, summary: it.summary };
   });
 }

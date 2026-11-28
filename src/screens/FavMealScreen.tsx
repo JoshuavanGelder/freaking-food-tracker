@@ -112,16 +112,19 @@ export function FavMealScreen({ id }: { id: string }) {
 }
 
 function ItemRow({ item, onGrams, onRemove }: { item: FavMealItem; onGrams: (g: number) => void; onRemove: () => void }) {
-  const [text, setText] = useState(amt(item.grams));
-  const u = unitOf(item.food);
+  // Alleen in porties (gewicht onbekend): je vult het aantal porties in.
+  const size = item.food.servingOnly && item.food.servingG ? item.food.servingG : 0;
+  const f = size || 1;
+  const [text, setText] = useState(amt(item.grams / f));
   const n = parseNumber(text);
-  const ok = n != null && n > 0 && n <= 5000;
-  const kcal = ok ? (item.food.per.kcal * n!) / 100 : (item.food.per.kcal * item.grams) / 100;
+  const u = size ? (n === 1 ? 'portie' : 'porties') : unitOf(item.food);
+  const ok = n != null && n > 0 && n * f <= 5000;
+  const kcal = ok ? (item.food.per.kcal * n! * f) / 100 : (item.food.per.kcal * item.grams) / 100;
 
   const onChange = (t: string) => {
     setText(t);
     const v = parseNumber(t);
-    if (v != null && v > 0 && v <= 5000) onGrams(v);
+    if (v != null && v > 0 && v * f <= 5000) onGrams(v * f);
   };
 
   return (
@@ -135,9 +138,9 @@ function ItemRow({ item, onGrams, onRemove }: { item: FavMealItem; onGrams: (g: 
           {nl(kcal)} kcal
         </T>
       </View>
-      <View style={{ width: 96 }}>
+      <View style={{ width: size ? 124 : 96 }}>
         <TextInput
-          accessibilityLabel={`Hoeveelheid ${item.food.name} in ${u === 'ml' ? 'milliliter' : 'gram'}`}
+          accessibilityLabel={size ? `Aantal porties ${item.food.name}` : `Hoeveelheid ${item.food.name} in ${u === 'ml' ? 'milliliter' : 'gram'}`}
           value={text}
           onChangeText={onChange}
           keyboardType="decimal-pad"
@@ -149,7 +152,7 @@ function ItemRow({ item, onGrams, onRemove }: { item: FavMealItem; onGrams: (g: 
             borderRadius: 12,
             backgroundColor: C.card,
             paddingLeft: 10,
-            paddingRight: 30,
+            paddingRight: size ? 64 : 30,
             fontFamily: F.semibold,
             fontSize: 16,
             color: C.ink,

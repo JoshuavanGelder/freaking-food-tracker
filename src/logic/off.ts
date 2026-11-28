@@ -37,6 +37,11 @@ export type Food = {
   servingG?: number;
   /** Omschrijving van die portie, bijv. "1 bolletje" of "hele verpakking". */
   servingLabel?: string;
+  /**
+   * Alleen in porties: de waarden staan per portie en het gewicht van een portie is onbekend (bijv. een screenshot
+   * uit een bezorgapp). `per` bevat dan de waarden van één portie en `servingG` is een rekengewicht van 100.
+   */
+  servingOnly?: boolean;
   /** Eenheid van porties; ontbreekt bij producten van vóór versie 2 (dan gram). */
   unit?: Unit;
   /** Inhoud van de hele verpakking in g of ml. */
@@ -328,9 +333,11 @@ export function withSavedServing(food: Food, saved?: Food | null): Food {
 export function amountText(food: Food, amount: number): string {
   if (food.id.startsWith('summary:')) return 'dagtotaal';
   const u = unitOf(food);
+  const what = food.servingLabel && /^1\s/.test(food.servingLabel) ? food.servingLabel.replace(/^1\s+/, '') : 'portie';
+  // Gewicht onbekend: alleen het aantal porties, geen (verzonnen) grammen.
+  if (food.servingOnly && food.servingG && food.servingG > 0) return `${fmt(amount / food.servingG, 1)}× ${what}`;
   const count = portionCount(food, amount);
   const base = `${fmt(amount, 1)} ${u}`;
   if (count == null) return base;
-  const what = food.servingLabel && /^1\s/.test(food.servingLabel) ? food.servingLabel.replace(/^1\s+/, '') : 'portie';
   return `${fmt(count, 1)}× ${what} · ${base}`;
 }

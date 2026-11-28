@@ -36,8 +36,12 @@ export function ProductScreen({
   const saved = state.foods[routeFood.id];
   const food = useMemo(() => withNevoData(withSavedServing(routeFood, saved)), [routeFood, saved]);
   const start = initial ?? food.servingG ?? 100;
-  const startCount = portionCount(food, start);
-  const [mode, setMode] = useState<'portie' | 'maat' | 'gram'>(food.servingG && (initial == null || startCount != null) ? 'portie' : 'gram');
+  // Alleen in porties (gewicht onbekend, bijv. van een screenshot): geen gram of keukenmaat.
+  const portionOnly = !!food.servingOnly && !!food.servingG;
+  const startCount = portionOnly ? start / food.servingG! : portionCount(food, start);
+  const [mode, setMode] = useState<'portie' | 'maat' | 'gram'>(
+    portionOnly || (food.servingG && (initial == null || startCount != null)) ? 'portie' : 'gram',
+  );
   const [text, setText] = useState(amt(round1(start)));
   const [countText, setCountText] = useState(fmtCount(startCount ?? 1));
   const [sizeText, setSizeText] = useState(food.servingG ? amt(food.servingG) : '');
@@ -162,7 +166,8 @@ export function ProductScreen({
         <H1 style={{ fontSize: 28 }}>{food.name}</H1>
         <T size={13} color={C.muted}>
           {food.brand ? `${food.brand} · ` : ''}
-          {food.source === 'off' ? 'Open Food Facts' : food.source === 'nevo' ? 'NEVO (RIVM)' : 'Eigen product'} · per 100 {u}: {nl(food.per.kcal)} kcal
+          {food.source === 'off' ? 'Open Food Facts' : food.source === 'nevo' ? 'NEVO (RIVM)' : 'Eigen product'} ·{' '}
+          {portionOnly ? `per ${portionWhat}: ${nl(food.per.kcal * (food.servingG! / 100))} kcal` : `per 100 ${u}: ${nl(food.per.kcal)} kcal`}
         </T>
         {food.source === 'nevo' ? (
           <T size={11} color={C.muted}>
@@ -189,6 +194,7 @@ export function ProductScreen({
       </View>
 
       <Card style={{ padding: 20, gap: 16 }}>
+        {portionOnly ? null : (
         <Segmented<'portie' | 'maat' | 'gram'>
           options={
             showMaat
@@ -205,6 +211,7 @@ export function ProductScreen({
           value={mode}
           onChange={switchMode}
         />
+        )}
         {mode === 'portie' ? (
           <>
             <Stepper
@@ -222,6 +229,12 @@ export function ProductScreen({
                 <Chip key={c} label={fmtCount(c)} on={count === c} onPress={() => setCount(c)} />
               ))}
             </Row>
+            {portionOnly ? (
+              <T size={13} color={C.muted} style={{ lineHeight: 19 }}>
+                Het gewicht van een {portionWhat} is onbekend; de waarden gelden per {portionWhat}.
+              </T>
+            ) : (
+            <>
             <Row style={{ gap: 10 }}>
               <T size={14} color={C.muted} style={{ flex: 1 }}>
                 {food.servingLabel ? `1 ${portionWhat} is` : '1 portie is'}
@@ -261,6 +274,8 @@ export function ProductScreen({
               <T size={13} color={C.muted}>
                 Samen {amt(g)} {u}
               </T>
+            )}
+            </>
             )}
           </>
         ) : mode === 'maat' ? (

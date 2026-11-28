@@ -2,6 +2,8 @@
 // aan een product uit NEVO of je eigen producten. De AI levert alleen naam, zoekterm en grammen;
 // de voedingswaarden komen uit NEVO (of je eigen product). Vindt de app niets, dan gebruiken we de
 // schatting van de AI, duidelijk gemarkeerd.
+// Uitzondering: een foto van een etiket of een screenshot met voedingswaarden. Dan neemt de AI de getallen over
+// (`etiket: true`) en gebruikt de app precies die waarden (product `label:…`), per 100 g of per portie.
 // Geen runtime-imports uit andere logic-bestanden (zie CLAUDE.md): zoekfuncties worden meegegeven.
 
 import type { Food, Unit } from './off';
@@ -16,9 +18,15 @@ export type PhotoItem = {
   confidence: Confidence;
   /** Hoeveelheid in gewone woorden, bijv. "2 stuks" of "1 glas" (kan leeg zijn). */
   portion: string;
-  /** Schatting van de AI per 100 g/ml, alleen als reserve. */
-  per: { kcal: number; e: number; k: number; v: number };
+  /** Schatting van de AI per 100 g/ml, alleen als reserve. Bij een etiket: de waarden van het etiket. */
+  per: PhotoPer;
+  /** Waarden overgenomen van een etiket of screenshot (niet geschat). */
+  label?: boolean;
+  /** Etiket zonder portiegewicht: `per` bevat de waarden van één portie en `grams` is een rekengewicht van 100. */
+  servingOnly?: boolean;
 };
+
+export type PhotoPer = { kcal: number; e: number; k: number; v: number; fiber?: number; satFat?: number; sugar?: number; salt?: number };
 
 export type PhotoResult = { title: string; items: PhotoItem[]; hiddenFat: boolean; note: string };
 
@@ -50,6 +58,12 @@ export function parsePhotoResult(raw: unknown): PhotoResult {
   for (const x of list) {
     if (!x || typeof x !== 'object') continue;
     const o = x as Record<string, unknown>;
+    if (o.etiket === true) {
+      const it = labelItem(o);
+      if (it) items.push(it);
+      if (items.length >= MAX_ITEMS) break;
+      continue;
+    }
     const name = str(o.naam, 60);
     const grams = num(o.gram, 1, 2000);
     if (!name || grams == null) continue;
@@ -79,6 +93,54 @@ export function parsePhotoResult(raw: unknown): PhotoResult {
   };
 }
 
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const round1 = (x: number) => Math.round(x * 10) / 10;
+
+/**
+ * Een onderdeel met waarden van een etiket of screenshot. Per 100 g: zo overnemen. Per portie met gewicht:
+ * omrekenen naar per 100 g. Per portie zonder gewicht (of met een gewicht dat niet kan kloppen): "alleen in porties".
+ */
+function labelItem(o: Record<string, unknown>): PhotoItem | null {
+  const name = str(o.naam, 60) || 'Product van etiket';
+  const g = num(o.gram, 0, 5000) ?? 0;
+  const e = num(o.eiwit, 0, 5000) ?? 0;
+  const k = num(o.koolhydraten, 0, 5000) ?? 0;
+  const v = num(o.vet, 0, 5000) ?? 0;
+  const kcal = num(o.kcal, 0, 20000) ?? Math.round(4 * e + 4 * k + 9 * v);
+  if (!(kcal > 0) && !(e + k + v > 0)) return null;
+  const raw: PhotoPer = { kcal, e, k, v };
+  const extra: [keyof PhotoPer, unknown][] = [
+    ['fiber', o.vezels],
+    ['satFat', o.verzadigd_vet],
+    ['sugar', o.suikers],
+    ['salt', o.zout],
+  ];
+  for (const [key, val] of extra) {
+    const n = num(val, 0, 5000);
+    if (n != null) raw[key] = n;
+  }
+  const scale = (f: number): PhotoPer => {
+    const out = { ...raw };
+    for (const key of Object.keys(out) as (keyof PhotoPer)[]) out[key] = Math.round((out[key] as number) * f * 100) / 100;
+    return out;
+  };
+  const base = {
+    name: capital(name),
+    query: str(o.zoekterm, 60) || name,
+    unit: (o.eenheid === 'ml' ? 'ml' : 'g') as Unit,
+    confidence: 'hoog' as Confidence,
+    portion: str(o.portie, 30),
+    label: true,
+  };
+  // Meer dan 900 kcal of 100 g eiwit/koolhydraten/vet per 100 g kan niet: dan zijn het waarden per portie.
+  if (o.per_portie === true || kcal > 900 || e > 100 || k > 100 || v > 100) {
+    // Meer dan 900 kcal per 100 g kan niet (puur vet): dan klopt het gewicht niet en tellen we in porties.
+    if (g > 0 && (kcal * 100) / g <= 900) return { ...base, grams: round1(g), per: scale(100 / g) };
+    return { ...base, portion: base.portion || '1 portie', grams: 100, per: raw, servingOnly: true };
+  }
+  return { ...base, grams: g > 0 ? round1(g) : 100, per: raw };
+}
+
 function slug(s: string): string {
   return s
     .normalize('NFD')
@@ -101,7 +163,38 @@ export function aiFood(item: PhotoItem): Food {
   };
 }
 
-export type MatchSource = 'nevo' | 'mine' | 'ai';
+/** Id van een product van een etiket: naam plus kcal, zodat twee naamloze etiketten elkaar niet overschrijven. */
+export function labelId(name: string, kcal: number): string {
+  return `label:${slug(name) || 'product'}-${Math.round(kcal)}`;
+}
+
+/** Product met precies de waarden van het etiket of de screenshot. */
+export function labelFood(item: PhotoItem): Food {
+  const f: Food = {
+    id: labelId(item.name, item.per.kcal),
+    name: item.name,
+    per: { ...item.per },
+    unit: item.unit,
+    note: 'Waarden overgenomen van een etiket of screenshot door de AI. Kijk ze na.',
+    source: 'eigen',
+  };
+  if (item.servingOnly) {
+    f.servingG = 100;
+    f.servingLabel = /^1\s/.test(item.portion) ? item.portion : '1 portie';
+    f.servingOnly = true;
+  } else if (/^1\s/.test(item.portion) && item.grams > 0) {
+    f.servingG = item.grams;
+    f.servingLabel = item.portion;
+  }
+  return f;
+}
+
+/** Andere naam voor een product van een etiket (de AI zag er geen, of een verkeerde). */
+export function renameLabel(food: Food, name: string): Food {
+  return { ...food, name, id: labelId(name.trim() || 'product', food.per.kcal) };
+}
+
+export type MatchSource = 'nevo' | 'mine' | 'ai' | 'label';
 
 export type Match = {
   item: PhotoItem;
@@ -201,6 +294,19 @@ export function matchItem(item: PhotoItem, find: Finders): Match {
   });
   const ranked = [...cand.values()].sort((a, b) => a.score - b.score).map((c) => c.food);
   const best = ranked[0] ?? null;
+
+  // Etiket of screenshot: de getallen van de foto winnen; NEVO en je eigen producten blijven als keuze.
+  if (item.label) {
+    const food = labelFood(item);
+    const alts: Food[] = [];
+    const seen = new Set<string>([food.id]);
+    for (const f of [...(own ? [own] : []), ...ranked.slice(0, 5), ...mine.slice(0, 3)]) {
+      if (seen.has(f.id)) continue;
+      seen.add(f.id);
+      alts.push(f);
+    }
+    return { item, food, grams: item.grams, source: 'label', alternatives: alts.slice(0, 8) };
+  }
 
   const ai = aiFood(item);
   const food = own ?? best ?? ai;

@@ -34,15 +34,20 @@ export function ManualScreen({
   const { actions } = useApp();
   const nav = useNav();
   const code = barcode ?? base?.barcode;
+  // Alleen in porties (gewicht onbekend): je ziet en bewerkt de waarden van één portie.
+  const portionOnly = !!base?.servingOnly && !!base?.servingG;
+  const pf = portionOnly ? base!.servingG! / 100 : 1;
+  const sc = (x: number | undefined) => (x == null ? undefined : x * pf);
+  const per100 = (x: number | null | undefined) => (x == null ? undefined : x / pf);
   const [name, setName] = useState(base?.name ?? '');
-  const [kcal, setKcal] = useState(start(base?.per.kcal, 0));
-  const [e, setE] = useState(start(base?.per.e));
-  const [k, setK] = useState(start(base?.per.k));
-  const [v, setV] = useState(start(base?.per.v));
-  const [fiber, setFiber] = useState(start(base?.per.fiber));
-  const [satFat, setSatFat] = useState(start(base?.per.satFat));
-  const [sugar, setSugar] = useState(start(base?.per.sugar));
-  const [salt, setSalt] = useState(start(base ? saltOf(base.per) : undefined, 2));
+  const [kcal, setKcal] = useState(start(sc(base?.per.kcal), 0));
+  const [e, setE] = useState(start(sc(base?.per.e)));
+  const [k, setK] = useState(start(sc(base?.per.k)));
+  const [v, setV] = useState(start(sc(base?.per.v)));
+  const [fiber, setFiber] = useState(start(sc(base?.per.fiber)));
+  const [satFat, setSatFat] = useState(start(sc(base?.per.satFat)));
+  const [sugar, setSugar] = useState(start(sc(base?.per.sugar)));
+  const [salt, setSalt] = useState(start(sc(base ? saltOf(base.per) : undefined), 2));
   const [serving, setServing] = useState(start(base?.servingG));
   const [unit, setUnit] = useState<Unit>(base?.unit ?? 'g');
   const [tried, setTried] = useState(false);
@@ -53,31 +58,33 @@ export function ManualScreen({
   const nV = parseNumber(v) ?? 0;
   const nServing = parseNumber(serving);
   const okName = name.trim().length > 0;
-  const okKcal = nKcal != null && nKcal >= 0 && nKcal <= 950;
+  const maxKcal = portionOnly ? 20000 : 950;
+  const okKcal = nKcal != null && nKcal >= 0 && nKcal <= maxKcal;
   const valid = okName && okKcal;
 
   const save = () => {
     setTried(true);
     if (!valid) return;
-    const servingG = nServing && nServing > 0 ? nServing : undefined;
+    const servingG = portionOnly ? base!.servingG : nServing && nServing > 0 ? nServing : undefined;
     const food: Food = {
       id: base?.source === 'eigen' ? base.id : 'eigen:' + (code ?? uid()),
       name: name.trim(),
       brand: base?.brand,
       per: {
-        kcal: nKcal!,
-        e: nE,
-        k: nK,
-        v: nV,
-        fiber: parseNumber(fiber) ?? undefined,
-        satFat: parseNumber(satFat) ?? undefined,
-        sugar: parseNumber(sugar) ?? undefined,
-        salt: parseNumber(salt) ?? undefined,
+        kcal: per100(nKcal)!,
+        e: per100(nE)!,
+        k: per100(nK)!,
+        v: per100(nV)!,
+        fiber: per100(parseNumber(fiber)),
+        satFat: per100(parseNumber(satFat)),
+        sugar: per100(parseNumber(sugar)),
+        salt: per100(parseNumber(salt)),
         // Vitamines en mineralen van het origineel blijven bewaard (die staan zelden op het etiket).
         ...(base?.per.micro ? { micro: base.per.micro } : {}),
       },
       servingG,
       servingLabel: servingG && base?.servingG && Math.round(base.servingG * 10) === Math.round(servingG * 10) ? base.servingLabel : undefined,
+      ...(portionOnly ? { servingOnly: true } : {}),
       packageG: base?.packageG,
       unit,
       barcode: code,
@@ -112,7 +119,7 @@ export function ManualScreen({
           onChange={setUnit}
         />
         <T size={13} weight="semibold" color={C.muted}>
-          Voedingswaarden per 100 {unit} (staat op het etiket)
+          {portionOnly ? 'Voedingswaarden per portie (gewicht onbekend)' : `Voedingswaarden per 100 ${unit} (staat op het etiket)`}
         </T>
         <View style={{ flexDirection: 'row', gap: 12 }}>
           <Field label="Energie" value={kcal} onChangeText={setKcal} unit="kcal" invalid={tried && !okKcal} style={{ flex: 1 }} />
@@ -130,14 +137,16 @@ export function ManualScreen({
           <Field label="Vezels" value={fiber} onChangeText={setFiber} unit="g" style={{ flex: 1 }} />
           <Field label="Zout" value={salt} onChangeText={setSalt} unit="g" style={{ flex: 1 }} />
         </View>
-        <View style={{ flexDirection: 'row', gap: 12 }}>
-          <Field label="Portie (optioneel)" value={serving} onChangeText={setServing} unit={unit} style={{ flex: 1 }} />
-          <View style={{ flex: 1 }} />
-        </View>
+        {portionOnly ? null : (
+          <View style={{ flexDirection: 'row', gap: 12 }}>
+            <Field label="Portie (optioneel)" value={serving} onChangeText={setServing} unit={unit} style={{ flex: 1 }} />
+            <View style={{ flex: 1 }} />
+          </View>
+        )}
       </Card>
       {tried && !valid ? (
         <T size={13} weight="semibold" color={C.warn}>
-          Vul een naam in en de energie per 100 {unit} (0–950 kcal).
+          {portionOnly ? 'Vul een naam in en de energie per portie.' : `Vul een naam in en de energie per 100 ${unit} (0–950 kcal).`}
         </T>
       ) : null}
       <Button label={base || editOnly ? 'Opslaan' : 'Opslaan en portie kiezen'} onPress={save} />

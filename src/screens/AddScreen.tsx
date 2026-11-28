@@ -328,7 +328,11 @@ function FoodRow({
 }) {
   const u = unitOf(food);
   const p = portion ?? food.servingG;
-  const sub = p ? `${amountText(food, p)} · ${nl((food.per.kcal * p) / 100)} kcal` : `${nl(food.per.kcal)} kcal per 100 ${u}`;
+  const sub = p
+    ? `${amountText(food, p)} · ${nl((food.per.kcal * p) / 100)} kcal`
+    : food.servingOnly && food.servingG
+      ? `${nl((food.per.kcal * food.servingG) / 100)} kcal per portie`
+      : `${nl(food.per.kcal)} kcal per 100 ${u}`;
   return (
     <Row style={{ backgroundColor: C.card, borderRadius: 14, paddingVertical: 8, paddingLeft: 16, paddingRight: 8, gap: 4, ...shadow }}>
       <Pressable accessibilityRole="button" accessibilityLabel={`${food.name} bekijken`} onPress={onOpen} style={{ flex: 1, gap: 2 }}>

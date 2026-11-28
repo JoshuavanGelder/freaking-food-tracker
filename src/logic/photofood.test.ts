@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { aiFood, matchItem, parsePhotoResult, photoError, photoTotals, queriesFor, roundGrams } from './photofood.ts';
+import { aiFood, labelFood, matchItem, parsePhotoResult, photoError, photoTotals, queriesFor, renameLabel, roundGrams } from './photofood.ts';
 import type { PhotoItem } from './photofood.ts';
 import { nevoToFood, searchIn } from './nevo.ts';
 import type { NevoData } from './nevo.ts';
@@ -146,4 +146,85 @@ test('parsePhotoResult houdt een lange lijst (all-you-can-eat) vast', () => {
   const onderdelen = Array.from({ length: 35 }, (_, i) => ({ naam: `Ding ${i}`, zoekterm: `ding ${i}`, gram: 50, eenheid: 'g', zekerheid: 'midden', kcal: 100, eiwit: 1, koolhydraten: 10, vet: 2 }));
   const r = parsePhotoResult({ titel: 'Buffet', onderdelen, verborgen_vet: false, opmerking: '' });
   assert.equal(r.items.length, 35);
+});
+
+// Screenshot uit een bezorgapp: alleen waarden voor het hele gerecht, "Serving Size" leeg.
+const SCREENSHOT = {
+  titel: 'Maaltijd van screenshot',
+  onderdelen: [
+    {
+      naam: 'Product van etiket', zoekterm: 'maaltijd', gram: 0, portie: '1 portie', eenheid: 'g', zekerheid: 'hoog',
+      kcal: 1118, eiwit: 47.9, koolhydraten: 104, vet: 56, vezels: 8.4, verzadigd_vet: 13, suikers: 10, zout: 4.03,
+      etiket: true, per_portie: true,
+    },
+  ],
+  verborgen_vet: false,
+  opmerking: 'Er staat geen productnaam bij; pas de naam aan.',
+};
+
+test('etiket per portie zonder gewicht: alleen in porties, waarden precies overgenomen', () => {
+  const r = parsePhotoResult(SCREENSHOT);
+  assert.equal(r.items.length, 1);
+  const it = r.items[0];
+  assert.equal(it.label, true);
+  assert.equal(it.servingOnly, true);
+  assert.equal(it.grams, 100);
+  assert.deepEqual(it.per, { kcal: 1118, e: 47.9, k: 104, v: 56, fiber: 8.4, satFat: 13, sugar: 10, salt: 4.03 });
+  const m = matchItem(it, find());
+  assert.equal(m.source, 'label');
+  assert.equal(m.food.servingOnly, true);
+  assert.equal(m.food.servingG, 100);
+  assert.equal(m.food.servingLabel, '1 portie');
+  assert.equal(m.food.id, 'label:product-van-etiket-1118');
+  assert.equal(Math.round(photoTotals([{ food: m.food, grams: m.grams }]).kcal), 1118);
+  // de AI-schatting staat niet dubbel tussen de keuzes
+  assert.ok(!m.alternatives.some((f) => f.id.startsWith('ai:') || f.id.startsWith('label:')));
+  const named = renameLabel(m.food, 'Pizza Margherita');
+  assert.equal(named.name, 'Pizza Margherita');
+  assert.equal(named.id, 'label:pizza-margherita-1118');
+  assert.equal(named.servingOnly, true);
+});
+
+test('etiket per portie met gewicht: omgerekend naar per 100 g', () => {
+  const r = parsePhotoResult({
+    titel: 'Pizza',
+    onderdelen: [{ naam: 'Pizza salami', zoekterm: 'pizza salami', gram: 400, portie: '1 pizza', eenheid: 'g', zekerheid: 'hoog', kcal: 1000, eiwit: 40, koolhydraten: 120, vet: 40, zout: 4, etiket: true, per_portie: true }],
+    verborgen_vet: false,
+    opmerking: '',
+  });
+  const it = r.items[0];
+  assert.equal(it.servingOnly, undefined);
+  assert.equal(it.grams, 400);
+  assert.deepEqual(it.per, { kcal: 250, e: 10, k: 30, v: 10, salt: 1 });
+  const f = labelFood(it);
+  assert.equal(f.servingG, 400);
+  assert.equal(f.servingLabel, '1 pizza');
+  assert.equal(f.servingOnly, undefined);
+});
+
+test('etiket per 100 g: waarden blijven, gram = wat je at; onmogelijke waarden gelden als portie', () => {
+  const r = parsePhotoResult({
+    titel: 'Koekjes',
+    onderdelen: [
+      { naam: 'Speculaas', zoekterm: 'speculaas', gram: 30, portie: '2 koekjes', eenheid: 'g', zekerheid: 'hoog', kcal: 470, eiwit: 6, koolhydraten: 70, vet: 18, suikers: 35, etiket: true, per_portie: false },
+      // AI vergat per_portie, maar 650 kcal bij 0 g kan alleen een portie zijn
+      { naam: 'Burger menu', zoekterm: 'hamburger', gram: 0, portie: '', eenheid: 'g', zekerheid: 'hoog', kcal: 950, eiwit: 35, koolhydraten: 110, vet: 40, etiket: true },
+      // zonder kcal: uit de macro's berekend
+      { naam: 'Reep', zoekterm: 'reep', gram: 0, eenheid: 'g', zekerheid: 'hoog', eiwit: 20, koolhydraten: 40, vet: 10, etiket: true },
+      // zonder enige waarde: weg
+      { naam: 'Leeg', zoekterm: 'leeg', gram: 50, eenheid: 'g', zekerheid: 'hoog', etiket: true },
+    ],
+    verborgen_vet: false,
+    opmerking: '',
+  });
+  assert.equal(r.items.length, 3);
+  const [koek, menu, reep] = r.items;
+  assert.equal(koek.grams, 30);
+  assert.deepEqual(koek.per, { kcal: 470, e: 6, k: 70, v: 18, sugar: 35 });
+  assert.equal(labelFood(koek).servingG, undefined); // "2 koekjes" is geen portie van 1
+  assert.equal(menu.servingOnly, true);
+  assert.equal(menu.per.kcal, 950);
+  assert.equal(labelFood(menu).servingLabel, '1 portie');
+  assert.equal(reep.per.kcal, 330);
+  assert.equal(reep.grams, 100);
 });

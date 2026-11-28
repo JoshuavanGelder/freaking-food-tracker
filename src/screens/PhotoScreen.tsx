@@ -1,6 +1,8 @@
 // AI-herkenning: foto maken, kiezen uit de galerij of gewoon beschrijven wat je at ("2 kiwi's en een banaan").
 // De AI laat zien wat het is met (geschatte) grammen, en jij keurt het goed ("Dit zie ik") voordat het in je dagboek komt. Voedingswaarden komen uit NEVO
 // en je eigen producten; alleen als daar niets bij past, gebruiken we de schatting van de AI.
+// Foto van een etiket of een screenshot met voedingswaarden: dan gelden precies die waarden (bron "Van etiket"); de naam kun je
+// aanpassen en zonder portiegewicht tel je in porties.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, TextInput, View } from 'react-native';
@@ -10,7 +12,7 @@ import { nl } from '../logic/calc';
 import { Food, unitOf } from '../logic/off';
 import { nevoToFood, searchIn } from '../logic/nevo';
 import { searchMine } from '../logic/mine';
-import { Confidence, Finders, MatchSource, PhotoItem, matchAll, matchItem, parsePhotoResult, photoTotals } from '../logic/photofood';
+import { Confidence, Finders, MatchSource, PhotoItem, matchAll, matchItem, parsePhotoResult, photoTotals, renameLabel } from '../logic/photofood';
 import { NEVO } from '../data/nevo';
 import { cloudConfigured, recognizeFood, useCloudStatus } from '../cloud';
 import { MEALS, MealId, itemsKey, mealLabel, useApp } from '../store';
@@ -58,8 +60,16 @@ type Phase =
 let counter = 0;
 const nextKey = () => `l${++counter}`;
 
-const sourceOf = (f: Food): MatchSource => (f.id.startsWith('ai:') ? 'ai' : f.source === 'nevo' ? 'nevo' : 'mine');
-const SOURCE_LABEL: Record<MatchSource, string> = { nevo: 'NEVO', mine: 'Jouw product', ai: 'Schatting (AI)' };
+const sourceOf = (f: Food): MatchSource =>
+  f.id.startsWith('ai:') ? 'ai' : f.id.startsWith('label:') ? 'label' : f.source === 'nevo' ? 'nevo' : 'mine';
+const SOURCE_LABEL: Record<MatchSource, string> = { nevo: 'NEVO', mine: 'Jouw product', ai: 'Schatting (AI)', label: 'Van etiket' };
+
+/** Alleen in porties (etiket zonder portiegewicht): je vult het aantal porties in, geen grammen. */
+const portionOnly = (f: Food) => !!f.servingOnly && !!f.servingG && f.servingG > 0;
+const countText = (x: number) => String(Math.round(x * 10) / 10).replace('.', ',');
+/** Wat er in het invulveld staat: grammen, of het aantal porties. */
+const amountOf = (f: Food, grams: number) => (portionOnly(f) ? countText(grams / f.servingG!) : String(grams));
+const LABEL_FALLBACK = 'Product van etiket';
 const CONF_LABEL: Record<Confidence, string> = { hoog: 'hoeveelheid vrij zeker', midden: 'hoeveelheid geschat', laag: 'hoeveelheid onzeker' };
 
 export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; date: string; text?: string }) {
@@ -96,7 +106,7 @@ export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; dat
       const result = parsePhotoResult(reply.result);
       const matches = matchAll(result, find);
       setLines(
-        matches.map((m) => ({ key: nextKey(), food: m.food, grams: m.grams, text: String(m.grams), source: m.source, item: m.item, alternatives: m.alternatives })),
+        matches.map((m) => ({ key: nextKey(), food: m.food, grams: m.grams, text: amountOf(m.food, m.grams), source: m.source, item: m.item, alternatives: m.alternatives })),
       );
       setPhase({ kind: 'result', uris, title: result.title, note: result.note, hiddenFat: result.hiddenFat, used: reply.used, limit: reply.limit });
     } catch (e: any) {
@@ -152,23 +162,32 @@ export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; dat
   };
 
   const update = (key: string, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
-  const setGrams = (key: string, text: string) => {
-    const g = Number(text.replace(',', '.'));
-    update(key, { text, grams: Number.isFinite(g) && g > 0 ? Math.min(5000, g) : 0 });
+  const setGrams = (l: Line, text: string) => {
+    const n = Number(text.replace(',', '.'));
+    const g = Number.isFinite(n) && n > 0 ? n * (portionOnly(l.food) ? l.food.servingG! : 1) : 0;
+    update(l.key, { text, grams: Math.min(5000, g) });
   };
   const step = (l: Line, d: number) => {
+    if (portionOnly(l.food)) {
+      // Per halve portie.
+      const size = l.food.servingG!;
+      const c = Math.max(0, Math.round((l.grams / size + Math.sign(d) * 0.5) * 2) / 2);
+      update(l.key, { grams: c * size, text: countText(c) });
+      return;
+    }
     const g = Math.max(0, Math.round((l.grams + d) / 5) * 5);
     update(l.key, { grams: g, text: String(g) });
   };
   const choose = (l: Line, f: Food) => {
     const alts = [l.food, ...l.alternatives].filter((x) => x.id !== f.id);
-    update(l.key, { food: f, source: sourceOf(f), alternatives: alts });
+    update(l.key, { food: f, source: sourceOf(f), alternatives: alts, text: amountOf(f, l.grams) });
     setOpenKey(null);
   };
+  const rename = (l: Line, name: string) => update(l.key, { food: { ...renameLabel(l.food, name), name } });
   const remove = (key: string) => setLines((ls) => ls.filter((l) => l.key !== key));
   const addFood = (f: Food, grams?: number) => {
     const g = grams ?? state.lastPortion[f.id] ?? f.servingG ?? 100;
-    setLines((ls) => [...ls, { key: nextKey(), food: f, grams: g, text: String(g), source: sourceOf(f), alternatives: [] }]);
+    setLines((ls) => [...ls, { key: nextKey(), food: f, grams: g, text: amountOf(f, g), source: sourceOf(f), alternatives: [] }]);
     setAdding(false);
   };
   const addFat = (name: string, query: string, grams: number) => {
@@ -179,8 +198,16 @@ export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; dat
 
   const valid = lines.filter((l) => l.grams > 0);
   const totals = photoTotals(valid);
-  const items = valid.map((l) => ({ food: l.food, grams: l.grams }));
-  const title = phase.kind === 'result' ? phase.title : 'Maaltijd';
+  // Naam van een etiket-product: leeg getypt = de standaardnaam.
+  const items = valid.map((l) => ({
+    food: l.source === 'label' ? renameLabel(l.food, l.food.name.trim() || LABEL_FALLBACK) : l.food,
+    grams: l.grams,
+  }));
+  const hasLabel = lines.some((l) => l.source === 'label');
+  const hasEstimate = lines.some((l) => l.source !== 'label');
+  // Eén product van een etiket: de maaltijd heet zoals jij het product noemt.
+  const title =
+    phase.kind !== 'result' ? 'Maaltijd' : items.length === 1 && lines.length === 1 && lines[0].source === 'label' ? items[0].food.name : phase.title;
 
   const logIt = (asFav: boolean) => {
     if (!items.length) return;
@@ -220,7 +247,7 @@ export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; dat
             </Card>
           ) : (
             <T size={14} color={C.muted} style={{ lineHeight: 20 }}>
-              Beschrijf wat je at, of maak een foto van je bord. De AI maakt er een lijst van met grammen; jij kijkt het na voordat het in je dagboek komt.
+              Beschrijf wat je at, of maak een foto van je bord. De AI maakt er een lijst van met grammen; jij kijkt het na voordat het in je dagboek komt. Een foto van een etiket of een screenshot met voedingswaarden kan ook: dan neemt de AI die waarden over.
             </T>
           )}
           <View style={{ gap: 6 }}>
@@ -274,7 +301,7 @@ export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; dat
           )}
           <ActivityIndicator color={C.accent} />
           <T size={15} weight="semibold">
-            {phase.uris.length > 1 ? `Even kijken wat er op je ${phase.uris.length} foto’s staat…` : phase.uris.length ? 'Even kijken wat er op je bord ligt…' : 'Even uitzoeken wat je bedoelt…'}
+            {phase.uris.length > 1 ? `Even kijken wat er op je ${phase.uris.length} foto’s staat…` : phase.uris.length ? 'Even kijken wat er op je foto staat…' : 'Even uitzoeken wat je bedoelt…'}
           </T>
         </Card>
       ) : null}
@@ -285,7 +312,7 @@ export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; dat
             {phase.uris.length ? <Image source={{ uri: phase.uris[0] }} style={{ width: 72, height: 72, borderRadius: 12 }} resizeMode="cover" /> : null}
             <View style={{ flex: 1, gap: 2 }}>
               <T size={17} weight="bold" numberOfLines={2}>
-                {phase.title}
+                {title}
               </T>
               <T size={13} color={C.muted}>
                 {lines.length ? `${nl(totals.kcal)} kcal · E ${nl(totals.e)} g · K ${nl(totals.k)} g · V ${nl(totals.v)} g` : 'Niets herkend'}
@@ -307,7 +334,8 @@ export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; dat
               line={l}
               open={openKey === l.key}
               onToggle={() => setOpenKey(openKey === l.key ? null : l.key)}
-              onText={(t) => setGrams(l.key, t)}
+              onText={(t) => setGrams(l, t)}
+              onRename={(n) => rename(l, n)}
               onStep={(d) => step(l, d)}
               onChoose={(f) => choose(l, f)}
               onRemove={() => remove(l.key)}
@@ -363,7 +391,10 @@ export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; dat
           <Button small variant="ghost" icon={phase.uris.length ? 'camera' : 'edit'} label={phase.uris.length > 1 ? 'Nieuwe foto’s' : phase.uris.length ? 'Nieuwe foto' : 'Beschrijving aanpassen'} onPress={() => setPhase({ kind: 'start' })} />
 
           <T size={12} color={C.muted} style={{ lineHeight: 17 }}>
-            Grammen zijn een schatting van de AI: kijk ze na.{phase.used && phase.limit ? ` Vandaag ${phase.used} van ${phase.limit} keer AI gebruikt.` : ''} Waarden: NEVO-online versie 2025/9.0, RIVM, Bilthoven, of je eigen producten.
+            {hasLabel ? 'Waarden van een etiket of screenshot zijn door de AI overgenomen: kijk ze na. ' : ''}
+            {hasEstimate || !lines.length ? 'Grammen zijn een schatting van de AI: kijk ze na. ' : ''}
+            {phase.used && phase.limit ? `Vandaag ${phase.used} van ${phase.limit} keer AI gebruikt. ` : ''}
+            {hasEstimate ? 'Waarden: NEVO-online versie 2025/9.0, RIVM, Bilthoven, of je eigen producten.' : ''}
           </T>
         </>
       ) : null}
@@ -396,6 +427,7 @@ function LineCard({
   open,
   onToggle,
   onText,
+  onRename,
   onStep,
   onChoose,
   onRemove,
@@ -405,17 +437,20 @@ function LineCard({
   open: boolean;
   onToggle: () => void;
   onText: (t: string) => void;
+  onRename: (name: string) => void;
   onStep: (d: number) => void;
   onChoose: (f: Food) => void;
   onRemove: () => void;
   find: Finders;
 }) {
-  const u = unitOf(l.food);
+  const byPortion = portionOnly(l.food);
+  const u = byPortion ? (l.grams === l.food.servingG ? 'portie' : 'porties') : unitOf(l.food);
   const kcal = (l.food.per.kcal * l.grams) / 100;
+  const label = l.source === 'label';
   const low = l.item?.confidence === 'laag';
   const sub = [
     SOURCE_LABEL[l.source],
-    l.item && l.item.name.toLowerCase() !== l.food.name.toLowerCase() ? `AI: ${l.item.name}` : '',
+    !label && l.item && l.item.name.toLowerCase() !== l.food.name.toLowerCase() ? `AI: ${l.item.name}` : '',
     l.item?.portion ? l.item.portion : l.item ? CONF_LABEL[l.item.confidence] : '',
   ]
     .filter(Boolean)
@@ -424,9 +459,29 @@ function LineCard({
     <View style={{ backgroundColor: C.card, borderRadius: 16, padding: 12, paddingLeft: 16, gap: 10, ...shadow }}>
       <Row style={{ gap: 4, alignItems: 'flex-start' }}>
         <View style={{ flex: 1, gap: 2 }}>
-          <T size={15} weight="semibold" numberOfLines={2}>
-            {l.food.name}
-          </T>
+          {label ? (
+            <TextInput
+              accessibilityLabel="Naam van het product"
+              value={l.food.name}
+              onChangeText={onRename}
+              placeholder={LABEL_FALLBACK}
+              placeholderTextColor="#9A9D96"
+              maxLength={60}
+              style={{
+                borderBottomWidth: 1.5,
+                borderColor: C.line,
+                paddingVertical: 4,
+                marginRight: 6,
+                fontFamily: F.semibold,
+                fontSize: 15,
+                color: C.ink,
+              }}
+            />
+          ) : (
+            <T size={15} weight="semibold" numberOfLines={2}>
+              {l.food.name}
+            </T>
+          )}
           <T size={12} color={l.source === 'ai' || low ? C.warn : C.muted} numberOfLines={2}>
             {sub}
           </T>
@@ -435,9 +490,9 @@ function LineCard({
       </Row>
       <Row style={{ gap: 8 }}>
         <IconButton icon="minus" label="Minder" onPress={() => onStep(-10)} color={C.accent} bg={C.accentTint} size={40} />
-        <View style={{ width: 92 }}>
+        <View style={{ width: byPortion ? 120 : 92 }}>
           <TextInput
-            accessibilityLabel={`Hoeveelheid ${l.food.name}`}
+            accessibilityLabel={byPortion ? `Aantal porties ${l.food.name}` : `Hoeveelheid ${l.food.name}`}
             value={l.text}
             onChangeText={onText}
             keyboardType="decimal-pad"
@@ -448,7 +503,7 @@ function LineCard({
               borderRadius: 10,
               backgroundColor: C.card,
               paddingLeft: 12,
-              paddingRight: 30,
+              paddingRight: byPortion ? 64 : 30,
               fontFamily: F.semibold,
               fontSize: 16,
               color: C.ink,

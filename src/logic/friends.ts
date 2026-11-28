@@ -90,13 +90,16 @@ export function cleanFood(x: any): Food | null {
   if (typeof x.id !== 'string' || !x.id || x.id.length > 80) return null;
   if (typeof x.name !== 'string' || !x.name.trim() || x.name.length > 160) return null;
   const per = x.per;
-  if (!per || typeof per !== 'object' || !num(per.kcal) || per.kcal < 0 || per.kcal > 1000) return null;
-  for (const k of ['e', 'k', 'v']) if (!num(per[k]) || per[k] < 0 || per[k] > 1000) return null;
+  // Producten "alleen in porties" hebben de waarden van een hele portie (kan boven 1000 kcal).
+  const max = x.servingOnly === true ? 20000 : 1000;
+  if (!per || typeof per !== 'object' || !num(per.kcal) || per.kcal < 0 || per.kcal > max) return null;
+  for (const k of ['e', 'k', 'v']) if (!num(per[k]) || per[k] < 0 || per[k] > max) return null;
   const f: Food = { ...x, per, source: SOURCES.includes(x.source) ? x.source : 'eigen' };
   if (f.brand != null && typeof f.brand !== 'string') delete f.brand;
   for (const k of ['servingG', 'packageG'] as const) if (f[k] != null && !(num(f[k]) && f[k]! > 0 && f[k]! < 100000)) delete f[k];
   if (f.servingLabel != null && typeof f.servingLabel !== 'string') delete f.servingLabel;
   if (f.unit != null && f.unit !== 'g' && f.unit !== 'ml') delete f.unit;
+  if (f.servingOnly != null && (f.servingOnly !== true || !f.servingG)) delete f.servingOnly;
   if (f.measures != null) {
     // eigen keukenmaten (zie measures.ts; hier gedupliceerd i.v.m. de regel over runtime-imports)
     const m: Record<string, number> = {};

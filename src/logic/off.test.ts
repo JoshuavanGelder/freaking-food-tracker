@@ -183,3 +183,10 @@ test('controlecijfer: ruis uit de live scanner wordt herkend', () => {
   assert.equal(hasValidCheckDigit('036000291453'), false);
   assert.equal(hasValidCheckDigit('12345678901234'), true); // andere lengtes: niet controleren
 });
+
+test('alleen in porties: geen grammen tonen', () => {
+  const pizza = { id: 'label:pizza', name: 'Pizza', per: { kcal: 1118, e: 48, k: 104, v: 56 }, servingG: 100, servingLabel: '1 portie', servingOnly: true, unit: 'g' as const, source: 'eigen' as const };
+  assert.equal(amountText(pizza, 100), '1× portie');
+  assert.equal(amountText(pizza, 150), '1,5× portie');
+  assert.equal(amountText(pizza, 33), '0,3× portie');
+});
