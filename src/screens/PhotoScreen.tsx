@@ -2,7 +2,7 @@
 // De AI laat zien wat het is met (geschatte) grammen, en jij keurt het goed ("Dit zie ik") voordat het in je dagboek komt. Voedingswaarden komen uit NEVO
 // en je eigen producten; alleen als daar niets bij past, gebruiken we de schatting van de AI.
 // Foto van een etiket of een screenshot met voedingswaarden: dan gelden precies die waarden (bron "Van etiket"); de naam kun je
-// aanpassen en zonder portiegewicht tel je in porties.
+// aanpassen en zonder portiegewicht tel je in porties. Merkproducten (Big Mac): eigen product met op internet opgezochte waarden.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, TextInput, View } from 'react-native';
@@ -61,8 +61,22 @@ let counter = 0;
 const nextKey = () => `l${++counter}`;
 
 const sourceOf = (f: Food): MatchSource =>
-  f.id.startsWith('ai:') ? 'ai' : f.id.startsWith('label:') ? 'label' : f.source === 'nevo' ? 'nevo' : 'mine';
-const SOURCE_LABEL: Record<MatchSource, string> = { nevo: 'NEVO', mine: 'Jouw product', ai: 'Schatting (AI)', label: 'Van etiket' };
+  f.id.startsWith('ai:')
+    ? 'ai'
+    : f.id.startsWith('label:')
+      ? 'label'
+      : f.id.startsWith('merk:')
+        ? 'merk'
+        : f.source === 'nevo'
+          ? 'nevo'
+          : 'mine';
+const SOURCE_LABEL: Record<MatchSource, string> = {
+  nevo: 'NEVO',
+  mine: 'Jouw product',
+  ai: 'Schatting (AI)',
+  label: 'Van etiket',
+  merk: 'Merkproduct',
+};
 
 /** Alleen in porties (etiket zonder portiegewicht): je vult het aantal porties in, geen grammen. */
 const portionOnly = (f: Food) => !!f.servingOnly && !!f.servingG && f.servingG > 0;
@@ -204,7 +218,8 @@ export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; dat
     grams: l.grams,
   }));
   const hasLabel = lines.some((l) => l.source === 'label');
-  const hasEstimate = lines.some((l) => l.source !== 'label');
+  const hasBrand = lines.some((l) => l.source === 'merk');
+  const hasEstimate = lines.some((l) => l.source !== 'label' && l.source !== 'merk');
   // Eén product van een etiket: de maaltijd heet zoals jij het product noemt.
   const title =
     phase.kind !== 'result' ? 'Maaltijd' : items.length === 1 && lines.length === 1 && lines[0].source === 'label' ? items[0].food.name : phase.title;
@@ -392,6 +407,7 @@ export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; dat
 
           <T size={12} color={C.muted} style={{ lineHeight: 17 }}>
             {hasLabel ? 'Waarden van een etiket of screenshot zijn door de AI overgenomen: kijk ze na. ' : ''}
+            {hasBrand ? 'Merkproducten zijn door de AI op internet opgezocht (of geschat als dat niet lukte): kijk de waarden na. ' : ''}
             {hasEstimate || !lines.length ? 'Grammen zijn een schatting van de AI: kijk ze na. ' : ''}
             {phase.used && phase.limit ? `Vandaag ${phase.used} van ${phase.limit} keer AI gebruikt. ` : ''}
             {hasEstimate ? 'Waarden: NEVO-online versie 2025/9.0, RIVM, Bilthoven, of je eigen producten.' : ''}
@@ -448,9 +464,12 @@ function LineCard({
   const kcal = (l.food.per.kcal * l.grams) / 100;
   const label = l.source === 'label';
   const low = l.item?.confidence === 'laag';
+  const brand = l.source === 'merk';
+  const guessed = brand && !l.item?.web;
   const sub = [
-    SOURCE_LABEL[l.source],
-    !label && l.item && l.item.name.toLowerCase() !== l.food.name.toLowerCase() ? `AI: ${l.item.name}` : '',
+    brand ? l.food.brand || SOURCE_LABEL.merk : SOURCE_LABEL[l.source],
+    brand ? (l.item?.web ? `opgezocht${l.item.webSource ? ` op ${l.item.webSource}` : ''}` : 'schatting AI') : '',
+    !label && !brand && l.item && l.item.name.toLowerCase() !== l.food.name.toLowerCase() ? `AI: ${l.item.name}` : '',
     l.item?.portion ? l.item.portion : l.item ? CONF_LABEL[l.item.confidence] : '',
   ]
     .filter(Boolean)
@@ -482,7 +501,7 @@ function LineCard({
               {l.food.name}
             </T>
           )}
-          <T size={12} color={l.source === 'ai' || low ? C.warn : C.muted} numberOfLines={2}>
+          <T size={12} color={l.source === 'ai' || guessed || low ? C.warn : C.muted} numberOfLines={2}>
             {sub}
           </T>
         </View>

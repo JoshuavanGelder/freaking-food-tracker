@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { aiFood, labelFood, matchItem, parsePhotoResult, photoError, photoTotals, queriesFor, renameLabel, roundGrams } from './photofood.ts';
+import { aiFood, brandFood, labelFood, matchItem, parsePhotoResult, photoError, photoTotals, queriesFor, renameLabel, roundGrams } from './photofood.ts';
 import type { PhotoItem } from './photofood.ts';
 import { nevoToFood, searchIn } from './nevo.ts';
 import type { NevoData } from './nevo.ts';
@@ -227,4 +227,65 @@ test('etiket per 100 g: waarden blijven, gram = wat je at; onmogelijke waarden g
   assert.equal(labelFood(menu).servingLabel, '1 portie');
   assert.equal(reep.per.kcal, 330);
   assert.equal(reep.grams, 100);
+});
+
+test('merkproduct (Big Mac): eigen product met opgezochte waarden in plaats van "Hamburger rauw"', () => {
+  const r = parsePhotoResult({
+    titel: 'Big Macs',
+    onderdelen: [
+      {
+        naam: 'Big Mac', zoekterm: 'hamburger', gram: 438, portie: '2 stuks', eenheid: 'g', zekerheid: 'midden',
+        kcal: 231, eiwit: 11.6, koolhydraten: 19.3, vet: 11.7, verzadigd_vet: 4.6, zout: 0.95,
+        merk: "McDonald's", aantal: 2, opgezocht: true, bron: 'mcdonalds.nl', portie_gram: 219,
+      },
+      // niet opgezocht: de schatting van de AI, maar nog steeds geen NEVO
+      { naam: 'McKroket', zoekterm: 'kroket', gram: 103, portie: '1 stuk', eenheid: 'g', zekerheid: 'midden', kcal: 260, eiwit: 9, koolhydraten: 28, vet: 12, merk: "McDonald's", aantal: 1 },
+      // gewone hamburger zonder merk: NEVO zoals altijd
+      { naam: 'Hamburger', zoekterm: 'hamburger bereid', gram: 100, eenheid: 'g', zekerheid: 'midden', kcal: 250, eiwit: 20, koolhydraten: 1, vet: 18, merk: '' },
+    ],
+    verborgen_vet: false,
+    opmerking: '',
+  });
+  const [mac, kroket, burger] = r.items;
+  assert.equal(mac.brand, "McDonald's");
+  assert.equal(mac.web, true);
+  assert.equal(mac.webSource, 'mcdonalds.nl');
+  assert.equal(mac.grams, 438);
+  assert.equal(mac.portionG, 219);
+  assert.equal(mac.per.satFat, 4.6);
+  assert.equal(mac.per.salt, 0.95);
+
+  const m = matchItem(mac, find());
+  assert.equal(m.source, 'merk');
+  assert.equal(m.food.id, 'merk:mcdonald-s-big-mac');
+  assert.equal(m.food.name, 'Big Mac');
+  assert.equal(m.food.brand, "McDonald's");
+  assert.equal(m.food.per.kcal, 231);
+  assert.equal(m.food.servingG, 219);
+  assert.equal(m.food.servingLabel, '1 stuk');
+  assert.match(m.food.note ?? '', /opgezocht.*mcdonalds\.nl/);
+  assert.equal(Math.round(photoTotals([{ food: m.food, grams: m.grams }]).kcal), 1012);
+  // NEVO blijft als keuze
+  assert.ok(m.alternatives.some((f) => f.name === 'Hamburger rauw' || f.source === 'nevo'));
+
+  const k = matchItem(kroket, find());
+  assert.equal(k.source, 'merk');
+  assert.equal(k.food.per.kcal, 260);
+  assert.equal(k.food.servingG, undefined);
+  assert.match(k.food.note ?? '', /Schatting/);
+
+  assert.equal(burger.brand, undefined);
+  assert.equal(matchItem(burger, find()).source, 'nevo');
+
+  // je eigen "Big Mac" (bijv. met verbeterde waarden) gaat voor
+  const own = { ...brandFood(mac), id: 'eigen:bigmac', per: { kcal: 250, e: 12, k: 20, v: 12 } };
+  const mine = matchItem(mac, find([own]));
+  assert.equal(mine.source, 'mine');
+  assert.equal(mine.food.id, 'eigen:bigmac');
+});
+
+test('merkproduct zonder bruikbare waarden valt terug op NEVO', () => {
+  const r = parsePhotoResult({ titel: 'x', onderdelen: [{ naam: 'Big Mac', zoekterm: 'hamburger', gram: 220, eenheid: 'g', zekerheid: 'midden', kcal: 0, eiwit: 0, koolhydraten: 0, vet: 0, merk: "McDonald's" }], verborgen_vet: false, opmerking: '' });
+  assert.equal(r.items[0].brand, undefined);
+  assert.equal(matchItem(r.items[0], find()).source, 'nevo');
 });

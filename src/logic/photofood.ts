@@ -4,6 +4,9 @@
 // schatting van de AI, duidelijk gemarkeerd.
 // Uitzondering: een foto van een etiket of een screenshot met voedingswaarden. Dan neemt de AI de getallen over
 // (`etiket: true`) en gebruikt de app precies die waarden (product `label:…`), per 100 g of per portie.
+// Tweede uitzondering: een merkproduct of gerecht van een keten (`merk`, bijv. Big Mac). NEVO heeft dat niet (en "Hamburger
+// rauw" klopt totaal niet), dus de app maakt een eigen product (`merk:…`) met de waarden die de server op internet
+// heeft opgezocht (`opgezocht`), of anders met de schatting van de AI.
 // Geen runtime-imports uit andere logic-bestanden (zie CLAUDE.md): zoekfuncties worden meegegeven.
 
 import type { Food, Unit } from './off';
@@ -24,6 +27,14 @@ export type PhotoItem = {
   label?: boolean;
   /** Etiket zonder portiegewicht: `per` bevat de waarden van één portie en `grams` is een rekengewicht van 100. */
   servingOnly?: boolean;
+  /** Merk of keten (bijv. "McDonald's"): eigen product i.p.v. NEVO. */
+  brand?: string;
+  /** Waarden van een merkproduct zijn op internet opgezocht (anders: schatting van de AI). */
+  web?: boolean;
+  /** Website waar de waarden vandaan komen. */
+  webSource?: string;
+  /** Gewicht van één stuk of portie van een merkproduct. */
+  portionG?: number;
 };
 
 export type PhotoPer = { kcal: number; e: number; k: number; v: number; fiber?: number; satFat?: number; sugar?: number; salt?: number };
@@ -69,7 +80,7 @@ export function parsePhotoResult(raw: unknown): PhotoResult {
     if (!name || grams == null) continue;
     const query = str(o.zoekterm, 60) || name;
     const conf = o.zekerheid === 'hoog' || o.zekerheid === 'laag' ? o.zekerheid : 'midden';
-    items.push({
+    const item: PhotoItem = {
       name: name.charAt(0).toUpperCase() + name.slice(1),
       query,
       grams: roundGrams(grams),
@@ -82,7 +93,32 @@ export function parsePhotoResult(raw: unknown): PhotoResult {
         k: num(o.koolhydraten, 0, 100) ?? 0,
         v: num(o.vet, 0, 100) ?? 0,
       },
-    });
+    };
+    const brand = str(o.merk, 40);
+    // Een merkproduct zonder bruikbare waarden heeft niets aan een eigen product: dan gewoon NEVO.
+    if (brand && item.per.kcal > 0) {
+      item.brand = brand;
+      if (o.opgezocht === true) {
+        item.web = true;
+        const src = str(o.bron, 60);
+        if (src) item.webSource = src;
+        // Opgezochte hoeveelheid (aantal × stuksgewicht) precies houden, niet afronden op 10 g.
+        item.grams = Math.round(grams);
+      }
+      const extra: [keyof PhotoPer, unknown][] = [
+        ['fiber', o.vezels],
+        ['satFat', o.verzadigd_vet],
+        ['sugar', o.suikers],
+        ['salt', o.zout],
+      ];
+      for (const [key, val] of extra) {
+        const n = num(val, 0, 100);
+        if (n != null && typeof val !== 'undefined' && val !== null) item.per[key] = n;
+      }
+      const pg = num(o.portie_gram, 0, 3000);
+      if (pg && pg > 0) item.portionG = pg;
+    }
+    items.push(item);
     if (items.length >= MAX_ITEMS) break;
   }
   return {
@@ -163,6 +199,26 @@ export function aiFood(item: PhotoItem): Food {
   };
 }
 
+/** Eigen product voor een merkproduct of gerecht van een keten (bijv. Big Mac van McDonald's). */
+export function brandFood(item: PhotoItem): Food {
+  const f: Food = {
+    id: 'merk:' + (slug(`${item.brand ?? ''} ${item.name}`) || 'product'),
+    name: item.name,
+    brand: item.brand,
+    per: { ...item.per },
+    unit: item.unit,
+    note: item.web
+      ? `Voedingswaarden opgezocht op internet door de AI${item.webSource ? ` (bron: ${item.webSource})` : ''}. Kijk ze na.`
+      : 'Schatting door de AI: de waarden konden niet worden opgezocht. Pas ze aan als je ze weet.',
+    source: 'eigen',
+  };
+  if (item.portionG) {
+    f.servingG = item.portionG;
+    f.servingLabel = /^1\s/.test(item.portion) ? item.portion : item.unit === 'ml' ? '1 portie' : '1 stuk';
+  }
+  return f;
+}
+
 /** Id van een product van een etiket: naam plus kcal, zodat twee naamloze etiketten elkaar niet overschrijven. */
 export function labelId(name: string, kcal: number): string {
   return `label:${slug(name) || 'product'}-${Math.round(kcal)}`;
@@ -194,7 +250,7 @@ export function renameLabel(food: Food, name: string): Food {
   return { ...food, name, id: labelId(name.trim() || 'product', food.per.kcal) };
 }
 
-export type MatchSource = 'nevo' | 'mine' | 'ai' | 'label';
+export type MatchSource = 'nevo' | 'mine' | 'ai' | 'label' | 'merk';
 
 export type Match = {
   item: PhotoItem;
@@ -306,6 +362,20 @@ export function matchItem(item: PhotoItem, find: Finders): Match {
       alts.push(f);
     }
     return { item, food, grams: item.grams, source: 'label', alternatives: alts.slice(0, 8) };
+  }
+
+  // Merkproduct: je eigen product met dezelfde naam wint (misschien heb je de waarden verbeterd), anders een eigen
+  // product met de opgezochte waarden. NEVO staat erbij als keuze.
+  if (item.brand && !own) {
+    const food = brandFood(item);
+    const alts: Food[] = [];
+    const seen = new Set<string>([food.id]);
+    for (const f of [...ranked.slice(0, 5), ...mine.slice(0, 3)]) {
+      if (seen.has(f.id)) continue;
+      seen.add(f.id);
+      alts.push(f);
+    }
+    return { item, food, grams: item.grams, source: 'merk', alternatives: alts.slice(0, 8) };
   }
 
   const ai = aiFood(item);

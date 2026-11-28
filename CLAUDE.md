@@ -124,6 +124,14 @@ te volgen en gewicht bij te houden. Eigenaar: Joshua van Gelder (Nederlands; ant
   extra `vezels`/`verzadigd_vet`/`suikers`/`zout`). `labelItem` in photofood.ts: per 100 g zo overnemen; per portie mét gewicht
   omrekenen; per portie zónder gewicht (of > 900 kcal/100 g) → `servingOnly`. `labelFood` maakt product `label:<naam>-<kcal>`
   (bron "Van etiket", gaat vóór NEVO); naam aanpasbaar in het controlescherm (`renameLabel`).
+  Merkproducten en gerechten van een keten (Big Mac, McKroket, Snickers): de AI vult `merk` (en `aantal`) in; de functie zoekt
+  daarna in één extra aanvraag de officiële waarden op met Google Search (`lookupBrands`; Gemini 2.5 Flash/-Lite, want Google
+  Search zit in de gratis laag alleen bij 2.5: 500 per dag voor het hele project; Gemini 3 kan het daar niet; zonder
+  `responseSchema`, JSON uit de tekst). Pure hulpfuncties + tests in `supabase/functions/food-photo/lookup.ts` (in `npm test`;
+  bij uitrollen beide bestanden meesturen). Waarden worden gecontroleerd (kcal ≈ 4E+4K+9V). Gevonden → `opgezocht`, `bron`,
+  `portie_gram`, gram = aantal × stuksgewicht. App: `brandFood` → product `merk:<merk-naam>` (bron "Merkproduct", gaat vóór NEVO;
+  eigen product met dezelfde naam wint). Niet gevonden → schatting van de AI (oranje "schatting AI"), nooit NEVO "Hamburger rauw".
+  Secrets: `GEMINI_SEARCH_MODELS`, `WEB_LOOKUP=off` zet het uit.
 - `Food.servingOnly` (alleen in porties): waarden per portie, `servingG` = rekengewicht 100. `amountText` toont alleen "1× portie",
   ProductScreen alleen porties (geen gram/keukenmaat), ManualScreen bewerkt waarden per portie, `cleanFood` (vrienden) staat dan
   tot 20000 kcal toe. Import (`fft-import`) kent ook `satFat`, `sugar`, `salt` en `servingOnly`.

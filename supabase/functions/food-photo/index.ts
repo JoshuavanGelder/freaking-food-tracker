@@ -9,15 +9,25 @@
 //   3. geeft die lijst terug. De foto wordt nergens bewaard.
 // Bij een foto van een etiket of een screenshot met voedingswaarden neemt de AI de getallen over (etiket: true,
 // per 100 g of per portie) in plaats van te schatten.
+// Merkproducten en gerechten van een keten (Big Mac, McKroket, Snickers …) markeert de AI met `merk`; die zoekt een
+// tweede stap op met Google Search (Gemini 2.5 Flash, gratis tot 500 zoekaanvragen per dag voor het hele project) en
+// zet de officiële waarden erin (`opgezocht: true`, `bron`, `portie_gram`). Lukt dat niet, dan blijft de schatting van
+// de eerste stap staan. Telt niet extra voor de daglimiet. Pure hulpfuncties in lookup.ts (getest met node).
 //
 // Instellingen (Supabase → Edge Functions → Secrets):
 //   GEMINI_API_KEY      verplicht, sleutel uit Google AI Studio (nooit in de app of de repo)
 //   GEMINI_MODELS       optioneel, modellen in volgorde van voorkeur, komma-gescheiden
 //   PHOTO_DAILY_LIMIT   optioneel, AI-aanvragen (foto + tekst) per gebruiker per dag (standaard 25)
+//   GEMINI_SEARCH_MODELS optioneel, modellen voor het opzoeken van merkproducten (moeten Google Search gratis hebben)
+//   WEB_LOOKUP          optioneel, "off" zet het opzoeken van merkproducten uit
 //
 // Uitrollen zonder JWT-controle door de gateway (verify_jwt = false): de functie controleert de login zelf via use_photo().
 
+import { lookupPrompt, mergeLookup, parseLookup, sourcesOf, textOf, toLookup } from './lookup.ts';
+
 const DEFAULT_MODELS = ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-flash-latest', 'gemini-2.5-flash'];
+// Google Search zit in de gratis laag alleen bij de 2.5-modellen (500 per dag, gedeeld); Gemini 3 kan het daar niet.
+const SEARCH_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 const MAX_IMAGE_CHARS = 6_000_000; // ~4,5 MB als JPEG per foto; de app stuurt ~150 kB
 const MAX_IMAGES = 8;
 const MAX_TOTAL_CHARS = 16_000_000;
@@ -33,7 +43,14 @@ const FIELDS = `Per onderdeel:
 - portie: hoe de hoeveelheid in gewone woorden heet, bijv. "2 stuks", "1 bord", "1 glas", "2 sneetjes", "1 eetlepel", of een lege tekst.
 - eenheid: "g" of "ml".
 - zekerheid: "hoog", "midden" of "laag" over de hoeveelheid.
-- kcal, eiwit, koolhydraten, vet: jouw schatting per 100 g (of 100 ml), alleen als reserve. Bij een etiket: de getallen van het etiket (zie hieronder).
+- kcal, eiwit, koolhydraten, vet: jouw schatting per 100 g (of 100 ml), alleen als reserve. Bij een etiket: de getallen van het etiket
+  (zie hieronder). Bij een merkproduct: de waarden van dat product zoals jij ze kent.
+- merk: alleen bij een merkproduct of een gerecht van een keten of restaurant waarvan de voedingswaarde afwijkt van een gewoon
+  basisproduct: de naam van het merk of de keten, bijv. "McDonald's", "Burger King", "KFC", "Domino's", "New York Pizza", "Subway",
+  "FEBO", "Mars", "Snickers", "Coca-Cola", "Red Bull", "Alpro". naam is dan de productnaam zoals het merk hem noemt ("Big Mac",
+  "McKroket", "Whopper", "Snickers", "Coca-Cola Zero"). Een Big Mac is dus niet "Hamburger". Laat merk leeg bij basisproducten
+  (melk, kipfilet, rijst, brood, fruit, groente, kaas, eieren), ook als er een merk op de verpakking staat, en bij zelfgemaakt eten.
+- aantal: aantal stuks of porties als het telbaar is (bijv. 2 bij twee Big Macs, 1 bij één reep), anders 0.
 - etiket: true als je de voedingswaarden van dit onderdeel overneemt van een etiket, voedingswaardetabel of screenshot; anders false.
 - per_portie, vezels, verzadigd_vet, suikers, zout: alleen bij een etiket (zie hieronder); anders weglaten.
 
@@ -49,6 +66,8 @@ Krijg je meerdere foto's, dan horen ze bij één maaltijd of één eetmoment. Zi
 ${FIELDS.replace('GRAM_REGEL', 'gram: geschatte hoeveelheid die op de foto te zien is, in gram (dranken in ml). Gebruik bord (meestal 26 cm), bestek, glas of hand als maat.')}
 Is er geen eten of drinken te zien, geef dan een lege lijst en zeg dat in opmerking.
 Hoeveelheden of producten in de hint van de gebruiker gaan altijd voor op wat je zelf schat.
+Herken je een product van een merk of keten (aan de verpakking, het logo, de vorm of de hint), vul dan merk in en noem het product
+bij zijn eigen naam; de app zoekt de officiële voedingswaarden dan op.
 
 ETIKET OF SCREENSHOT MET VOEDINGSWAARDEN
 Staat er een voedingswaardetabel, een etiket, een menukaart met voedingswaarden of een screenshot met voedingswaarden op
@@ -73,6 +92,8 @@ bijvoorbeeld "2 kiwi's en een banaan" of "bord spaghetti bolognese en een glas c
 Neem alleen op wat de gebruiker noemt; voeg geen bijgerechten toe die er niet staan. Een samengesteld gerecht (stamppot, lasagne,
 pizza, soep) mag één onderdeel zijn als dat in NEVO voorkomt; anders splits je het in de hoofdingrediënten.
 Dezelfde soort met een aantal ("2 kiwi's") is één onderdeel met het totaal aantal gram.
+Een product van een merk of keten ("big mac", "mcflurry oreo", "2 mckroketten", "snickers") is één onderdeel met merk en de eigen
+productnaam; de app zoekt de officiële voedingswaarden dan op. Een menu splits je in de losse producten (burger, friet, drankje).
 
 ${FIELDS.replace('GRAM_REGEL', 'gram: totale hoeveelheid in gram (dranken in ml). Noemt de gebruiker gram of ml, neem die over. Noemt hij stuks of porties, reken om met gangbare Nederlandse gewichten van het eetbare deel, bijv. 1 kiwi 75 g, 1 banaan 120 g, 1 appel 150 g, 1 ei 55 g, 1 snee brood 35 g, 1 beschuit 10 g, 1 plak kaas 20 g, 1 bord pasta of rijst 200 g, 1 glas 200 ml, 1 kopje 125 ml, 1 mok 250 ml, 1 eetlepel 15 g, 1 theelepel 5 g. Geen hoeveelheid genoemd: neem een gewone portie.')}
 zekerheid is "hoog" als de gebruiker de hoeveelheid in gram of ml noemt, "midden" bij stuks of porties, "laag" als er geen hoeveelheid staat.
@@ -103,6 +124,8 @@ const SCHEMA = {
           verzadigd_vet: { type: 'NUMBER' },
           suikers: { type: 'NUMBER' },
           zout: { type: 'NUMBER' },
+          merk: { type: 'STRING' },
+          aantal: { type: 'NUMBER' },
         },
         required: ['naam', 'zoekterm', 'gram', 'eenheid', 'zekerheid', 'kcal', 'eiwit', 'koolhydraten', 'vet'],
       },
@@ -184,6 +207,44 @@ async function askGemini(key: string, models: string[], images: string[], hint: 
   return last;
 }
 
+/**
+ * Zoekt de officiële voedingswaarden van merkproducten op met Google Search en zet ze in het resultaat.
+ * Faalt dit (limiet, model weg, niets gevonden), dan blijft het resultaat zoals het was.
+ */
+async function lookupBrands(key: string, result: unknown): Promise<unknown> {
+  if ((Deno.env.get('WEB_LOOKUP') ?? '').toLowerCase() === 'off') return result;
+  const items = toLookup(result);
+  if (!items.length) return result;
+  const env = (Deno.env.get('GEMINI_SEARCH_MODELS') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  for (const model of env.length ? env : SEARCH_MODELS) {
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST',
+        headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: lookupPrompt(items) }] }],
+          tools: [{ google_search: {} }],
+          generationConfig: { temperature: 0 },
+        }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const body = await res.text();
+      if (!res.ok) {
+        console.log(`zoeken ${model}: ${res.status} ${body.slice(0, 300)}`);
+        continue;
+      }
+      const b = JSON.parse(body);
+      // Eén product: de eerste website uit de zoekresultaten is ook een goede bron als de AI er zelf geen noemt.
+      const found = parseLookup(textOf(b), items.length === 1 ? sourcesOf(b) : []);
+      console.log(`zoeken ${model}: ${found.size} van ${items.length} gevonden (${items.map((i) => i.naam).join(', ')})`);
+      return mergeLookup(result, found);
+    } catch (e) {
+      console.log(`zoeken ${model}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+  return result;
+}
+
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json(405, { error: 'method', message: 'Alleen POST.' });
 
@@ -224,5 +285,6 @@ Deno.serve(async (req) => {
   const ai = await askGemini(key, models.length ? models : DEFAULT_MODELS, images, hint);
   if (!ai.ok) return json(ai.status, { error: 'ai', message: ai.message });
 
-  return json(200, { result: ai.data, model: ai.model, used: counted.count, limit });
+  const result = await lookupBrands(key, ai.data);
+  return json(200, { result, model: ai.model, used: counted.count, limit });
 });
