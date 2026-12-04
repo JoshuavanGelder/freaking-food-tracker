@@ -191,6 +191,11 @@ function slug(s: string): string {
     .slice(0, 40);
 }
 
+/** Merkproduct dat de AI eerder alleen schatte (niet opgezocht) en dat je daarna niet zelf hebt aangepast. */
+export function isStaleAiBrand(f: Food): boolean {
+  return f.id.startsWith('merk:') && /^Schatting door de AI/.test(f.note ?? '');
+}
+
 /** Product met de schatting van de AI, voor als NEVO en je eigen producten niets opleveren. */
 export function aiFood(item: PhotoItem): Food {
   return {
@@ -369,8 +374,9 @@ export function matchItem(item: PhotoItem, find: Finders): Match {
   }
 
   // Merkproduct: je eigen product met dezelfde naam wint (misschien heb je de waarden verbeterd), anders een eigen
-  // product met de opgezochte waarden. NEVO staat erbij als keuze.
-  if (item.brand && !own) {
+  // product met de opgezochte waarden. NEVO staat erbij als keuze. Een eerdere schatting van de AI die je niet zelf hebt
+  // aangepast (bewerken haalt de notitie weg) wint niet: het nieuwe antwoord vervangt hem (zelfde id).
+  if (item.brand && (!own || isStaleAiBrand(own))) {
     const food = brandFood(item);
     const alts: Food[] = [];
     const seen = new Set<string>([food.id]);

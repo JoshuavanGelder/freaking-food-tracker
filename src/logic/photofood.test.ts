@@ -290,6 +290,14 @@ test('merkproduct (Big Mac): eigen product met opgezochte waarden in plaats van 
   assert.equal(t.food.per.satFat, 6.1);
   assert.equal(t.food.servingG, 286);
   assert.match(t.food.note ?? '', /Schatting/);
+  // een oude schatting zonder verzadigd vet (recent gebruikt, niet aangepast) wint niet van het nieuwe antwoord
+  const old = { ...t.food, per: { kcal: 250, e: 13, k: 15, v: 15 } };
+  const again = matchItem(tasty, find([old]));
+  assert.equal(again.source, 'merk');
+  assert.equal(again.food.per.satFat, 6.1);
+  // zelf aangepast (bewerken haalt de notitie weg) of op internet opgezocht: die wint wel
+  assert.equal(matchItem(tasty, find([{ ...old, note: undefined }])).source, 'mine');
+  assert.equal(matchItem(tasty, find([{ ...old, note: 'Voedingswaarden opgezocht op internet door de AI. Kijk ze na.' }])).source, 'mine');
 
   // je eigen "Big Mac" (bijv. met verbeterde waarden) gaat voor
   const own = { ...brandFood(mac), id: 'eigen:bigmac', per: { kcal: 250, e: 12, k: 20, v: 12 } };

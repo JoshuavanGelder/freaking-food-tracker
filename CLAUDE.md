@@ -133,7 +133,8 @@ te volgen en gewicht bij te houden. Eigenaar: Joshua van Gelder (Nederlands; ant
   `GEMINI_SEARCH_MODELS`); zonder `responseSchema`, JSON uit de tekst. Pure hulpfuncties + tests in
   `supabase/functions/food-photo/lookup.ts` (in `npm test`; bij uitrollen beide bestanden meesturen). Waarden worden gecontroleerd
   (kcal ≈ 4E+4K+9V). Gevonden → `opgezocht`, `bron`, `portie_gram`, gram = aantal × stuksgewicht. App: `brandFood` → product
-  `merk:<merk-naam>` (bron "Merkproduct", gaat vóór NEVO; eigen product met dezelfde naam wint); met `portie_gram` blijven de grammen
+  `merk:<merk-naam>` (bron "Merkproduct", gaat vóór NEVO; eigen product met dezelfde naam wint, behalve een onaangepaste eerdere
+  AI-schatting `isStaleAiBrand`: notitie "Schatting door de AI…"; bewerken in ManualScreen haalt de notitie weg); met `portie_gram` blijven de grammen
   precies. Niet opgezocht → waarden van de AI zelf (oranje "schatting AI"), nooit NEVO "Hamburger rauw". `WEB_LOOKUP=off` zet het uit.
 - `Food.servingOnly` (alleen in porties): waarden per portie, `servingG` = rekengewicht 100. `amountText` toont alleen "1× portie",
   ProductScreen alleen porties (geen gram/keukenmaat), ManualScreen bewerkt waarden per portie, `cleanFood` (vrienden) staat dan
