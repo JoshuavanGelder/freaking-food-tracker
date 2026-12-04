@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lookupPrompt, mergeLookup, parseLookup, plausible, sourcesOf, textOf, tidyBrands, toLookup } from './lookup.ts';
+import { lookupPrompt, mergeLookup, parseLookup, plausible, sourcesOf, textOf, tidyItems, toLookup } from './lookup.ts';
 
 const FIRST = {
   titel: 'Big Mac menu',
@@ -91,14 +91,14 @@ test('tekst en bronnen uit een Gemini-antwoord', () => {
   assert.deepEqual(sourcesOf({}), []);
 });
 
-test('merkproduct zonder internet: aantal × stuksgewicht, onmogelijke extra waarden vallen weg', () => {
-  const out = tidyBrands({
+test('eerste stap netjes: aantal × stuksgewicht, onmogelijke extra waarden begrensd', () => {
+  const out = tidyItems({
     titel: 'Mac',
     onderdelen: [
       { naam: 'Single Big Tasty', gram: 330, merk: "McDonald's", aantal: 1, portie_gram: 286, kcal: 234, eiwit: 12.6, koolhydraten: 13.3, vet: 14.3, verzadigd_vet: 6.1, suikers: 3, zout: 0.9 },
       { naam: 'Chicken McNuggets', gram: 100, merk: "McDonald's", aantal: 2, portie_gram: 109, kcal: 243, eiwit: 15, koolhydraten: 16, vet: 13, verzadigd_vet: 20, suikers: 30 },
       { naam: 'Cola', gram: 400, merk: 'Coca-Cola', aantal: 0, portie_gram: 400, kcal: 42, eiwit: 0, koolhydraten: 10.6, vet: 0 },
-      { naam: 'Appel', gram: 150, merk: '', portie_gram: 150, kcal: 52, eiwit: 0.3, koolhydraten: 12, vet: 0.2 },
+      { naam: 'Appel', gram: 150, merk: '', portie_gram: 150, kcal: 52, eiwit: 0.3, koolhydraten: 12, vet: 0.2, vezels: 2.4, verzadigd_vet: 5, suikers: 10, zout: 0 },
       { naam: 'Reep', gram: 50, merk: 'Mars', etiket: true, portie_gram: 50, kcal: 450, eiwit: 4, koolhydraten: 70, vet: 17 },
       { naam: 'Burger', gram: 200, merk: 'FEBO', aantal: 1, portie_gram: 'veel', kcal: 250, eiwit: 12, koolhydraten: 20, vet: 13 },
     ],
@@ -108,14 +108,18 @@ test('merkproduct zonder internet: aantal × stuksgewicht, onmogelijke extra waa
   assert.equal(tasty.verzadigd_vet, 6.1);
   assert.equal(tasty.suikers, 3);
   assert.equal(nuggets.gram, 218);
-  assert.equal(nuggets.verzadigd_vet, undefined);
-  assert.equal(nuggets.suikers, undefined);
+  assert.equal(nuggets.verzadigd_vet, 13); // begrensd op het vet
+  assert.equal(nuggets.suikers, 16); // begrensd op de koolhydraten
   assert.equal(cola.gram, 400); // geen aantal: hoeveelheid blijft
   assert.equal(cola.portie_gram, 400);
   assert.equal(appel.portie_gram, undefined);
+  assert.equal(appel.vezels, 2.4); // ook zonder merk: extra's blijven
+  assert.equal(appel.verzadigd_vet, 0.2); // meer verzadigd vet dan vet kan niet: begrensd
+  assert.equal(appel.suikers, 10);
+  assert.equal(appel.zout, 0);
   assert.equal(reep.portie_gram, undefined);
   assert.equal(reep.gram, 50);
   assert.equal(burger.gram, 200);
   assert.equal(burger.portie_gram, undefined);
-  assert.equal(tidyBrands(null), null);
+  assert.equal(tidyItems(null), null);
 });

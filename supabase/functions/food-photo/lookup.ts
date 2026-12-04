@@ -1,5 +1,5 @@
 // Merkproducten en gerechten van een keten (Big Mac, Snickers, McKroket …) staan niet in NEVO. De eerste AI-stap
-// markeert ze met `merk` en geeft de waarden en het stuksgewicht zoals de AI ze kent (`tidyBrands` maakt dat netjes);
+// markeert ze met `merk` en geeft de waarden en het stuksgewicht zoals de AI ze kent (`tidyItems` maakt dat netjes);
 // met een betaalde zoeksleutel zoekt Gemini daarna met Google Search de officiële voedingswaarden op. Hier staan de pure
 // hulpfuncties (zonder Deno), zodat ze ook met node getest kunnen worden (lookup.test.ts).
 
@@ -117,17 +117,18 @@ export function parseLookup(text: string, sources: string[] = []): Map<number, F
 }
 
 /**
- * Merkproducten uit de eerste stap (zonder internet) netjes maken: hoeveelheid = aantal × stuksgewicht als de AI het
- * stuksgewicht noemt, en extra waarden die niet kunnen kloppen (verzadigd vet > vet, suikers > koolhydraten) weglaten.
+ * Het antwoord van de eerste stap netjes maken. Bij elk onderdeel zonder etiket: extra waarden buiten 0–100 vallen weg,
+ * verzadigd vet wordt hooguit het vet en suikers hooguit de koolhydraten. Bij een merkproduct met stuksgewicht wordt de
+ * hoeveelheid aantal × stuksgewicht.
  */
-export function tidyBrands(result: unknown): unknown {
+export function tidyItems(result: unknown): unknown {
   if (!result || typeof result !== 'object') return result;
   const r = result as Obj;
   if (!Array.isArray(r.onderdelen)) return result;
   const onderdelen = r.onderdelen.map((x) => {
     if (!x || typeof x !== 'object') return x;
     const o = { ...(x as Obj) };
-    if (!str(o.merk, 40) || o.etiket === true) {
+    if (o.etiket === true) {
       delete o.portie_gram;
       return o;
     }
@@ -136,9 +137,10 @@ export function tidyBrands(result: unknown): unknown {
     for (const k of ['vezels', 'verzadigd_vet', 'suikers', 'zout'] as const) {
       if (o[k] != null && num(o[k], 0, 100) == null) delete o[k];
     }
-    if (o.verzadigd_vet != null && Number(o.verzadigd_vet) > vet + 0.5) delete o.verzadigd_vet;
-    if (o.suikers != null && Number(o.suikers) > kh + 0.5) delete o.suikers;
-    const pg = num(o.portie_gram, 1, 3000);
+    // Meer verzadigd vet dan vet (of suikers dan koolhydraten) kan niet: begrenzen, niet weggooien (er moet altijd iets staan).
+    if (o.verzadigd_vet != null && num(o.verzadigd_vet, 0, 100)! > vet) o.verzadigd_vet = vet;
+    if (o.suikers != null && num(o.suikers, 0, 100)! > kh) o.suikers = kh;
+    const pg = str(o.merk, 40) ? num(o.portie_gram, 1, 3000) : null;
     if (pg == null) {
       delete o.portie_gram;
       return o;
@@ -168,8 +170,8 @@ export function mergeLookup(result: unknown, found: Map<number, Found>): unknown
     o.koolhydraten = f.koolhydraten;
     o.vet = f.vet;
     for (const k of ['vezels', 'verzadigd_vet', 'suikers', 'zout'] as const) {
+      // Niet gevonden: de schatting van de eerste stap blijft staan (liever een schatting dan niets).
       if (f[k] != null) o[k] = f[k];
-      else delete o[k];
     }
     o.opgezocht = true;
     if (f.bron) o.bron = f.bron;

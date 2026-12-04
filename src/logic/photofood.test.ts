@@ -311,3 +311,27 @@ test('merkproduct zonder bruikbare waarden valt terug op NEVO', () => {
   assert.equal(r.items[0].brand, undefined);
   assert.equal(matchItem(r.items[0], find()).source, 'nevo');
 });
+
+test('AI-schatting heeft altijd vezels, verzadigd vet, suikers en zout; oude schatting wint niet', () => {
+  const r = parsePhotoResult({
+    titel: 'Taart',
+    onderdelen: [
+      { naam: 'Zwrbl taart', zoekterm: 'zwrbl', gram: 120, eenheid: 'g', zekerheid: 'midden', kcal: 380, eiwit: 5, koolhydraten: 45, vet: 20, vezels: 1.5, verzadigd_vet: 11, suikers: 30, zout: 0.4 },
+    ],
+    verborgen_vet: false,
+    opmerking: '',
+  });
+  const it = r.items[0];
+  assert.deepEqual(it.per, { kcal: 380, e: 5, k: 45, v: 20, fiber: 1.5, satFat: 11, sugar: 30, salt: 0.4 });
+  const m = matchItem(it, find());
+  assert.equal(m.source, 'ai');
+  assert.equal(m.food.per.satFat, 11);
+  assert.equal(m.food.per.fiber, 1.5);
+  // een eerdere schatting met dezelfde naam (zonder verzadigd vet, niet aangepast) wordt vervangen
+  const old: Food = { ...aiFood(item('Zwrbl taart', 'zwrbl')), per: { kcal: 300, e: 4, k: 40, v: 14 } };
+  const again = matchItem(it, find([old]));
+  assert.equal(again.source, 'ai');
+  assert.equal(again.food.per.satFat, 11);
+  // zelf aangepast: die wint wel
+  assert.equal(matchItem(it, find([{ ...old, note: undefined }])).source, 'mine');
+});

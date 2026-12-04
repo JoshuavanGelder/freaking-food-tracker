@@ -94,6 +94,18 @@ export function parsePhotoResult(raw: unknown): PhotoResult {
         v: num(o.vet, 0, 100) ?? 0,
       },
     };
+    // Vezels, verzadigd vet, suikers en zout van de AI (schatting, of de waarden van een merkproduct): altijd meenemen,
+    // zodat ook een AI-schatting (`aiFood`) en een merkproduct ze hebben. Bij NEVO gelden de NEVO-waarden.
+    const extra: [keyof PhotoPer, unknown][] = [
+      ['fiber', o.vezels],
+      ['satFat', o.verzadigd_vet],
+      ['sugar', o.suikers],
+      ['salt', o.zout],
+    ];
+    for (const [key, val] of extra) {
+      const n = num(val, 0, 100);
+      if (n != null && typeof val !== 'undefined' && val !== null) item.per[key] = n;
+    }
     const brand = str(o.merk, 40);
     // Een merkproduct zonder bruikbare waarden heeft niets aan een eigen product: dan gewoon NEVO.
     if (brand && item.per.kcal > 0) {
@@ -104,16 +116,6 @@ export function parsePhotoResult(raw: unknown): PhotoResult {
         if (src) item.webSource = src;
         // Opgezochte hoeveelheid (aantal × stuksgewicht) precies houden, niet afronden op 10 g.
         item.grams = Math.round(grams);
-      }
-      const extra: [keyof PhotoPer, unknown][] = [
-        ['fiber', o.vezels],
-        ['satFat', o.verzadigd_vet],
-        ['sugar', o.suikers],
-        ['salt', o.zout],
-      ];
-      for (const [key, val] of extra) {
-        const n = num(val, 0, 100);
-        if (n != null && typeof val !== 'undefined' && val !== null) item.per[key] = n;
       }
       const pg = num(o.portie_gram, 0, 3000);
       if (pg && pg > 0) {
@@ -191,9 +193,12 @@ function slug(s: string): string {
     .slice(0, 40);
 }
 
-/** Merkproduct dat de AI eerder alleen schatte (niet opgezocht) en dat je daarna niet zelf hebt aangepast. */
-export function isStaleAiBrand(f: Food): boolean {
-  return f.id.startsWith('merk:') && /^Schatting door de AI/.test(f.note ?? '');
+/**
+ * Product dat de AI eerder alleen schatte (merkproduct niet opgezocht, of `ai:`-schatting) en dat je daarna niet zelf
+ * hebt aangepast (bewerken haalt de notitie weg). Zo'n oude schatting wint niet van een nieuw antwoord.
+ */
+export function isStaleAiFood(f: Food): boolean {
+  return (f.id.startsWith('merk:') || f.id.startsWith('ai:')) && /^Schatting door de AI/.test(f.note ?? '');
 }
 
 /** Product met de schatting van de AI, voor als NEVO en je eigen producten niets opleveren. */
@@ -218,7 +223,7 @@ export function brandFood(item: PhotoItem): Food {
     unit: item.unit,
     note: item.web
       ? `Voedingswaarden opgezocht op internet door de AI${item.webSource ? ` (bron: ${item.webSource})` : ''}. Kijk ze na.`
-      : 'Schatting door de AI: de waarden konden niet worden opgezocht. Pas ze aan als je ze weet.',
+      : 'Schatting door de AI: de waarden zoals de AI ze kent, niet op internet opgezocht. Pas ze aan als je ze weet.',
     source: 'eigen',
   };
   if (item.portionG) {
@@ -345,7 +350,8 @@ export function fitScore(food: Food, item: PhotoItem, rank: number): number {
 export function matchItem(item: PhotoItem, find: Finders): Match {
   // Je eigen product dat precies zo heet (bijv. een favoriete "Kipfilet" van de slager) wint.
   const lower = item.name.toLowerCase();
-  const mine = find.mine(item.name);
+  // Een oude, niet aangepaste schatting van de AI telt niet mee: het nieuwe antwoord vervangt hem (zelfde id).
+  const mine = find.mine(item.name).filter((f) => !isStaleAiFood(f));
   const own = mine.find((f) => f.name.toLowerCase() === lower);
 
   // Kandidaten uit NEVO voor alle zoektermen; specifiekere zoektermen tellen iets zwaarder.
@@ -376,7 +382,7 @@ export function matchItem(item: PhotoItem, find: Finders): Match {
   // Merkproduct: je eigen product met dezelfde naam wint (misschien heb je de waarden verbeterd), anders een eigen
   // product met de opgezochte waarden. NEVO staat erbij als keuze. Een eerdere schatting van de AI die je niet zelf hebt
   // aangepast (bewerken haalt de notitie weg) wint niet: het nieuwe antwoord vervangt hem (zelfde id).
-  if (item.brand && (!own || isStaleAiBrand(own))) {
+  if (item.brand && !own) {
     const food = brandFood(item);
     const alts: Food[] = [];
     const seen = new Set<string>([food.id]);

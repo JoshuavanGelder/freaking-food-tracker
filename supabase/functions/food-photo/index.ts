@@ -10,10 +10,11 @@
 // Bij een foto van een etiket of een screenshot met voedingswaarden neemt de AI de getallen over (etiket: true,
 // per 100 g of per portie) in plaats van te schatten.
 // Merkproducten en gerechten van een keten (Big Mac, McKroket, Snickers …) markeert de AI met `merk`, met de officiële
-// waarden zoals de AI ze kent (ook vezels, verzadigd vet, suikers, zout) en het stuksgewicht (`portie_gram`); `tidyBrands`
-// maakt de hoeveelheid aantal × stuksgewicht. Alleen met GEMINI_SEARCH_KEY (of WEB_LOOKUP=on) zoekt een tweede stap ze op
-// met Google Search (Gemini 3, betaalde laag) en zet de gevonden waarden erin (`opgezocht: true`, `bron`). Lukt dat niet,
-// dan blijft de eerste stap staan. Telt niet extra voor de daglimiet. Pure hulpfuncties in lookup.ts (getest met node).
+// waarden zoals de AI ze kent en het stuksgewicht (`portie_gram`); `tidyItems` maakt de hoeveelheid aantal × stuksgewicht.
+// Vezels, verzadigd vet, suikers en zout zijn verplicht bij elk onderdeel (schatting als het niet bekend is).
+// Alleen met GEMINI_SEARCH_KEY (of WEB_LOOKUP=on) zoekt een tweede stap merkproducten op met Google Search (Gemini 3,
+// betaalde laag) en zet de gevonden waarden erin (`opgezocht: true`, `bron`). Lukt dat niet, dan blijft de eerste stap staan.
+// Telt niet extra voor de daglimiet. Pure hulpfuncties in lookup.ts (getest met node).
 //
 // Instellingen (Supabase → Edge Functions → Secrets):
 //   GEMINI_API_KEY      verplicht, sleutel uit Google AI Studio (nooit in de app of de repo)
@@ -25,7 +26,7 @@
 //
 // Uitrollen zonder JWT-controle door de gateway (verify_jwt = false): de functie controleert de login zelf via use_photo().
 
-import { lookupPrompt, mergeLookup, parseLookup, sourcesOf, textOf, tidyBrands, toLookup } from './lookup.ts';
+import { lookupPrompt, mergeLookup, parseLookup, sourcesOf, textOf, tidyItems, toLookup } from './lookup.ts';
 
 const DEFAULT_MODELS = ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-flash-latest'];
 // Google Search: de gratis 2.5-modellen zijn sinds december 2026 weg voor nieuwe gebruikers (404), en Gemini 3 heeft Google
@@ -59,8 +60,10 @@ const FIELDS = `Per onderdeel:
 - portie_gram: alleen bij een merkproduct: het gewicht van één stuk of portie in gram (dranken in ml) volgens het merk, bijv. 1 Big Mac
   of 1 doosje van 6 Chicken McNuggets. Bij een merkproduct is gram dan aantal × portie_gram. Weet je het niet, laat het weg.
 - etiket: true als je de voedingswaarden van dit onderdeel overneemt van een etiket, voedingswaardetabel of screenshot; anders false.
-- vezels, verzadigd_vet, suikers, zout: per 100 g (of 100 ml), bij een etiket (zie hieronder) en bij een merkproduct (de officiële waarden
-  zoals jij ze kent); anders weglaten. "Waarvan verzadigd" is verzadigd_vet.
+- vezels, verzadigd_vet, suikers, zout: ALTIJD invullen bij elk onderdeel, nooit weglaten, in dezelfde eenheid als kcal (per 100 g of
+  100 ml; bij een etiket met per_portie: per portie). Bij een etiket: de getallen van het etiket, en wat er niet op staat schat je zelf.
+  Bij een merkproduct: de officiële waarden zoals jij ze kent. Anders: jouw schatting, net als kcal. Zout in gram (niet natrium).
+  "Waarvan verzadigd" is verzadigd_vet.
 - per_portie: alleen bij een etiket (zie hieronder); anders weglaten.
 
 Verder:
@@ -93,7 +96,7 @@ Staat er een voedingswaardetabel, een etiket, een menukaart met voedingswaarden 
 - Lees de cijfers zorgvuldig. Een punt kan een duizendtal zijn ("1.118 Kcal" is 1118 kcal), een komma is een decimaal
   ("47,9g" is 47,9). Percentages (% RI, % DV, % dagelijkse behoefte) neem je niet over.
 - "Waarvan verzadigd" of "verzadigde vetzuren" is verzadigd_vet, "waarvan suikers" is suikers.
-- Een waarde die er niet staat laat je weg; vul geen 0 in tenzij er 0 staat.
+- kcal, eiwit, koolhydraten en vet neem je precies over. Staan vezels, verzadigd_vet, suikers of zout er niet op, schat die dan zelf.
 - Zie je naast het etiket ook gewoon eten zonder etiket, schat dat dan zoals hierboven (etiket: false).`;
 
 const TEXT_PROMPT = `Je bent de voedingsassistent van een Nederlandse calorie-app. De gebruiker beschrijft in eigen woorden wat hij at of dronk,
@@ -137,7 +140,7 @@ const SCHEMA = {
           aantal: { type: 'NUMBER' },
           portie_gram: { type: 'NUMBER' },
         },
-        required: ['naam', 'zoekterm', 'gram', 'eenheid', 'zekerheid', 'kcal', 'eiwit', 'koolhydraten', 'vet'],
+        required: ['naam', 'zoekterm', 'gram', 'eenheid', 'zekerheid', 'kcal', 'eiwit', 'koolhydraten', 'vet', 'vezels', 'verzadigd_vet', 'suikers', 'zout'],
       },
     },
     verborgen_vet: { type: 'BOOLEAN' },
@@ -298,6 +301,6 @@ Deno.serve(async (req) => {
   const ai = await askGemini(key, models.length ? models : DEFAULT_MODELS, images, hint);
   if (!ai.ok) return json(ai.status, { error: 'ai', message: ai.message });
 
-  const result = await lookupBrands(key, tidyBrands(ai.data));
+  const result = await lookupBrands(key, tidyItems(ai.data));
   return json(200, { result, model: ai.model, used: counted.count, limit });
 });
