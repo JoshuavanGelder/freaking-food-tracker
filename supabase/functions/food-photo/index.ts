@@ -9,25 +9,29 @@
 //   3. geeft die lijst terug. De foto wordt nergens bewaard.
 // Bij een foto van een etiket of een screenshot met voedingswaarden neemt de AI de getallen over (etiket: true,
 // per 100 g of per portie) in plaats van te schatten.
-// Merkproducten en gerechten van een keten (Big Mac, McKroket, Snickers …) markeert de AI met `merk`; die zoekt een
-// tweede stap op met Google Search (Gemini 2.5 Flash, gratis tot 500 zoekaanvragen per dag voor het hele project) en
-// zet de officiële waarden erin (`opgezocht: true`, `bron`, `portie_gram`). Lukt dat niet, dan blijft de schatting van
-// de eerste stap staan. Telt niet extra voor de daglimiet. Pure hulpfuncties in lookup.ts (getest met node).
+// Merkproducten en gerechten van een keten (Big Mac, McKroket, Snickers …) markeert de AI met `merk`, met de officiële
+// waarden zoals de AI ze kent (ook vezels, verzadigd vet, suikers, zout) en het stuksgewicht (`portie_gram`); `tidyBrands`
+// maakt de hoeveelheid aantal × stuksgewicht. Alleen met GEMINI_SEARCH_KEY (of WEB_LOOKUP=on) zoekt een tweede stap ze op
+// met Google Search (Gemini 3, betaalde laag) en zet de gevonden waarden erin (`opgezocht: true`, `bron`). Lukt dat niet,
+// dan blijft de eerste stap staan. Telt niet extra voor de daglimiet. Pure hulpfuncties in lookup.ts (getest met node).
 //
 // Instellingen (Supabase → Edge Functions → Secrets):
 //   GEMINI_API_KEY      verplicht, sleutel uit Google AI Studio (nooit in de app of de repo)
 //   GEMINI_MODELS       optioneel, modellen in volgorde van voorkeur, komma-gescheiden
 //   PHOTO_DAILY_LIMIT   optioneel, AI-aanvragen (foto + tekst) per gebruiker per dag (standaard 25)
-//   GEMINI_SEARCH_MODELS optioneel, modellen voor het opzoeken van merkproducten (moeten Google Search gratis hebben)
-//   WEB_LOOKUP          optioneel, "off" zet het opzoeken van merkproducten uit
+//   GEMINI_SEARCH_KEY   optioneel, sleutel van een Google-project mét betaling, alleen voor het opzoeken van merkproducten
+//   GEMINI_SEARCH_MODELS optioneel, modellen voor het opzoeken van merkproducten (met Google Search)
+//   WEB_LOOKUP          optioneel, "off" zet het opzoeken uit, "on" zoekt op met GEMINI_API_KEY (dat project moet betaling hebben)
 //
 // Uitrollen zonder JWT-controle door de gateway (verify_jwt = false): de functie controleert de login zelf via use_photo().
 
-import { lookupPrompt, mergeLookup, parseLookup, sourcesOf, textOf, toLookup } from './lookup.ts';
+import { lookupPrompt, mergeLookup, parseLookup, sourcesOf, textOf, tidyBrands, toLookup } from './lookup.ts';
 
-const DEFAULT_MODELS = ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-flash-latest', 'gemini-2.5-flash'];
-// Google Search zit in de gratis laag alleen bij de 2.5-modellen (500 per dag, gedeeld); Gemini 3 kan het daar niet.
-const SEARCH_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+const DEFAULT_MODELS = ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-flash-latest'];
+// Google Search: de gratis 2.5-modellen zijn sinds december 2026 weg voor nieuwe gebruikers (404), en Gemini 3 heeft Google
+// Search alleen in de betaalde laag (5000 zoekopdrachten per maand gratis, daarna betaald). Daarom zoekt de functie alleen op
+// als er een sleutel van een project mét betaling is ingesteld (GEMINI_SEARCH_KEY), of met WEB_LOOKUP=on (dan GEMINI_API_KEY).
+const SEARCH_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash'];
 const MAX_IMAGE_CHARS = 6_000_000; // ~4,5 MB als JPEG per foto; de app stuurt ~150 kB
 const MAX_IMAGES = 8;
 const MAX_TOTAL_CHARS = 16_000_000;
@@ -44,15 +48,20 @@ const FIELDS = `Per onderdeel:
 - eenheid: "g" of "ml".
 - zekerheid: "hoog", "midden" of "laag" over de hoeveelheid.
 - kcal, eiwit, koolhydraten, vet: jouw schatting per 100 g (of 100 ml), alleen als reserve. Bij een etiket: de getallen van het etiket
-  (zie hieronder). Bij een merkproduct: de waarden van dat product zoals jij ze kent.
+  (zie hieronder). Bij een merkproduct: de officiële waarden van de Nederlandse versie van dat product zoals jij ze kent (van de
+  website of menukaart van het merk in Nederland, niet die van de VS), omgerekend naar per 100 g.
 - merk: alleen bij een merkproduct of een gerecht van een keten of restaurant waarvan de voedingswaarde afwijkt van een gewoon
   basisproduct: de naam van het merk of de keten, bijv. "McDonald's", "Burger King", "KFC", "Domino's", "New York Pizza", "Subway",
   "FEBO", "Mars", "Snickers", "Coca-Cola", "Red Bull", "Alpro". naam is dan de productnaam zoals het merk hem noemt ("Big Mac",
-  "McKroket", "Whopper", "Snickers", "Coca-Cola Zero"). Een Big Mac is dus niet "Hamburger". Laat merk leeg bij basisproducten
+  "McKroket", "Whopper", "Snickers", "Coca-Cola Zero", "Single Big Tasty", "Chicken McNuggets"). Een Big Mac is dus niet "Hamburger". Laat merk leeg bij basisproducten
   (melk, kipfilet, rijst, brood, fruit, groente, kaas, eieren), ook als er een merk op de verpakking staat, en bij zelfgemaakt eten.
-- aantal: aantal stuks of porties als het telbaar is (bijv. 2 bij twee Big Macs, 1 bij één reep), anders 0.
+- aantal: aantal stuks of porties als het telbaar is (bijv. 2 bij twee Big Macs, 1 bij één reep, 1 bij één doosje van 6 nuggets), anders 0.
+- portie_gram: alleen bij een merkproduct: het gewicht van één stuk of portie in gram (dranken in ml) volgens het merk, bijv. 1 Big Mac
+  of 1 doosje van 6 Chicken McNuggets. Bij een merkproduct is gram dan aantal × portie_gram. Weet je het niet, laat het weg.
 - etiket: true als je de voedingswaarden van dit onderdeel overneemt van een etiket, voedingswaardetabel of screenshot; anders false.
-- per_portie, vezels, verzadigd_vet, suikers, zout: alleen bij een etiket (zie hieronder); anders weglaten.
+- vezels, verzadigd_vet, suikers, zout: per 100 g (of 100 ml), bij een etiket (zie hieronder) en bij een merkproduct (de officiële waarden
+  zoals jij ze kent); anders weglaten. "Waarvan verzadigd" is verzadigd_vet.
+- per_portie: alleen bij een etiket (zie hieronder); anders weglaten.
 
 Verder:
 - titel: korte naam voor de hele maaltijd, bijv. "Rijst met kip en broccoli" of "Kiwi's en banaan".
@@ -67,7 +76,7 @@ ${FIELDS.replace('GRAM_REGEL', 'gram: geschatte hoeveelheid die op de foto te zi
 Is er geen eten of drinken te zien, geef dan een lege lijst en zeg dat in opmerking.
 Hoeveelheden of producten in de hint van de gebruiker gaan altijd voor op wat je zelf schat.
 Herken je een product van een merk of keten (aan de verpakking, het logo, de vorm of de hint), vul dan merk in en noem het product
-bij zijn eigen naam; de app zoekt de officiële voedingswaarden dan op.
+bij zijn eigen naam, met de officiële Nederlandse voedingswaarden en het stuksgewicht (portie_gram) zoals jij ze kent.
 
 ETIKET OF SCREENSHOT MET VOEDINGSWAARDEN
 Staat er een voedingswaardetabel, een etiket, een menukaart met voedingswaarden of een screenshot met voedingswaarden op
@@ -93,7 +102,7 @@ Neem alleen op wat de gebruiker noemt; voeg geen bijgerechten toe die er niet st
 pizza, soep) mag één onderdeel zijn als dat in NEVO voorkomt; anders splits je het in de hoofdingrediënten.
 Dezelfde soort met een aantal ("2 kiwi's") is één onderdeel met het totaal aantal gram.
 Een product van een merk of keten ("big mac", "mcflurry oreo", "2 mckroketten", "snickers") is één onderdeel met merk en de eigen
-productnaam; de app zoekt de officiële voedingswaarden dan op. Een menu splits je in de losse producten (burger, friet, drankje).
+productnaam, de officiële Nederlandse voedingswaarden en het stuksgewicht (portie_gram) zoals jij ze kent. Een menu splits je in de losse producten (burger, friet, drankje).
 
 ${FIELDS.replace('GRAM_REGEL', 'gram: totale hoeveelheid in gram (dranken in ml). Noemt de gebruiker gram of ml, neem die over. Noemt hij stuks of porties, reken om met gangbare Nederlandse gewichten van het eetbare deel, bijv. 1 kiwi 75 g, 1 banaan 120 g, 1 appel 150 g, 1 ei 55 g, 1 snee brood 35 g, 1 beschuit 10 g, 1 plak kaas 20 g, 1 bord pasta of rijst 200 g, 1 glas 200 ml, 1 kopje 125 ml, 1 mok 250 ml, 1 eetlepel 15 g, 1 theelepel 5 g. Geen hoeveelheid genoemd: neem een gewone portie.')}
 zekerheid is "hoog" als de gebruiker de hoeveelheid in gram of ml noemt, "midden" bij stuks of porties, "laag" als er geen hoeveelheid staat.
@@ -126,6 +135,7 @@ const SCHEMA = {
           zout: { type: 'NUMBER' },
           merk: { type: 'STRING' },
           aantal: { type: 'NUMBER' },
+          portie_gram: { type: 'NUMBER' },
         },
         required: ['naam', 'zoekterm', 'gram', 'eenheid', 'zekerheid', 'kcal', 'eiwit', 'koolhydraten', 'vet'],
       },
@@ -211,8 +221,11 @@ async function askGemini(key: string, models: string[], images: string[], hint: 
  * Zoekt de officiële voedingswaarden van merkproducten op met Google Search en zet ze in het resultaat.
  * Faalt dit (limiet, model weg, niets gevonden), dan blijft het resultaat zoals het was.
  */
-async function lookupBrands(key: string, result: unknown): Promise<unknown> {
-  if ((Deno.env.get('WEB_LOOKUP') ?? '').toLowerCase() === 'off') return result;
+async function lookupBrands(mainKey: string, result: unknown): Promise<unknown> {
+  const mode = (Deno.env.get('WEB_LOOKUP') ?? '').toLowerCase();
+  if (mode === 'off') return result;
+  const key = Deno.env.get('GEMINI_SEARCH_KEY') || (mode === 'on' ? mainKey : '');
+  if (!key) return result;
   const items = toLookup(result);
   if (!items.length) return result;
   const env = (Deno.env.get('GEMINI_SEARCH_MODELS') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -285,6 +298,6 @@ Deno.serve(async (req) => {
   const ai = await askGemini(key, models.length ? models : DEFAULT_MODELS, images, hint);
   if (!ai.ok) return json(ai.status, { error: 'ai', message: ai.message });
 
-  const result = await lookupBrands(key, ai.data);
+  const result = await lookupBrands(key, tidyBrands(ai.data));
   return json(200, { result, model: ai.model, used: counted.count, limit });
 });

@@ -1,5 +1,6 @@
 // Merkproducten en gerechten van een keten (Big Mac, Snickers, McKroket …) staan niet in NEVO. De eerste AI-stap
-// markeert ze met `merk`; daarna zoekt Gemini met Google Search de officiële voedingswaarden op. Hier staan de pure
+// markeert ze met `merk` en geeft de waarden en het stuksgewicht zoals de AI ze kent (`tidyBrands` maakt dat netjes);
+// met een betaalde zoeksleutel zoekt Gemini daarna met Google Search de officiële voedingswaarden op. Hier staan de pure
 // hulpfuncties (zonder Deno), zodat ze ook met node getest kunnen worden (lookup.test.ts).
 
 export type Lookup = { nr: number; naam: string; merk: string; portie: string };
@@ -113,6 +114,41 @@ export function parseLookup(text: string, sources: string[] = []): Map<number, F
     out.set(Math.round(nr), f);
   }
   return out;
+}
+
+/**
+ * Merkproducten uit de eerste stap (zonder internet) netjes maken: hoeveelheid = aantal × stuksgewicht als de AI het
+ * stuksgewicht noemt, en extra waarden die niet kunnen kloppen (verzadigd vet > vet, suikers > koolhydraten) weglaten.
+ */
+export function tidyBrands(result: unknown): unknown {
+  if (!result || typeof result !== 'object') return result;
+  const r = result as Obj;
+  if (!Array.isArray(r.onderdelen)) return result;
+  const onderdelen = r.onderdelen.map((x) => {
+    if (!x || typeof x !== 'object') return x;
+    const o = { ...(x as Obj) };
+    if (!str(o.merk, 40) || o.etiket === true) {
+      delete o.portie_gram;
+      return o;
+    }
+    const vet = num(o.vet, 0, 100) ?? 0;
+    const kh = num(o.koolhydraten, 0, 100) ?? 0;
+    for (const k of ['vezels', 'verzadigd_vet', 'suikers', 'zout'] as const) {
+      if (o[k] != null && num(o[k], 0, 100) == null) delete o[k];
+    }
+    if (o.verzadigd_vet != null && Number(o.verzadigd_vet) > vet + 0.5) delete o.verzadigd_vet;
+    if (o.suikers != null && Number(o.suikers) > kh + 0.5) delete o.suikers;
+    const pg = num(o.portie_gram, 1, 3000);
+    if (pg == null) {
+      delete o.portie_gram;
+      return o;
+    }
+    o.portie_gram = Math.round(pg);
+    const aantal = num(o.aantal, 0.25, 50);
+    if (aantal != null) o.gram = Math.round(aantal * pg);
+    return o;
+  });
+  return { ...r, onderdelen };
 }
 
 /**

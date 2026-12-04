@@ -124,14 +124,17 @@ te volgen en gewicht bij te houden. Eigenaar: Joshua van Gelder (Nederlands; ant
   extra `vezels`/`verzadigd_vet`/`suikers`/`zout`). `labelItem` in photofood.ts: per 100 g zo overnemen; per portie mét gewicht
   omrekenen; per portie zónder gewicht (of > 900 kcal/100 g) → `servingOnly`. `labelFood` maakt product `label:<naam>-<kcal>`
   (bron "Van etiket", gaat vóór NEVO); naam aanpasbaar in het controlescherm (`renameLabel`).
-  Merkproducten en gerechten van een keten (Big Mac, McKroket, Snickers): de AI vult `merk` (en `aantal`) in; de functie zoekt
-  daarna in één extra aanvraag de officiële waarden op met Google Search (`lookupBrands`; Gemini 2.5 Flash/-Lite, want Google
-  Search zit in de gratis laag alleen bij 2.5: 500 per dag voor het hele project; Gemini 3 kan het daar niet; zonder
-  `responseSchema`, JSON uit de tekst). Pure hulpfuncties + tests in `supabase/functions/food-photo/lookup.ts` (in `npm test`;
-  bij uitrollen beide bestanden meesturen). Waarden worden gecontroleerd (kcal ≈ 4E+4K+9V). Gevonden → `opgezocht`, `bron`,
-  `portie_gram`, gram = aantal × stuksgewicht. App: `brandFood` → product `merk:<merk-naam>` (bron "Merkproduct", gaat vóór NEVO;
-  eigen product met dezelfde naam wint). Niet gevonden → schatting van de AI (oranje "schatting AI"), nooit NEVO "Hamburger rauw".
-  Secrets: `GEMINI_SEARCH_MODELS`, `WEB_LOOKUP=off` zet het uit.
+  Merkproducten en gerechten van een keten (Big Mac, McKroket, Snickers): de AI vult `merk`, `aantal`, `portie_gram` (stuksgewicht)
+  en de officiële NL-waarden zoals hij ze kent in, ook vezels/verzadigd vet/suikers/zout; `tidyBrands` (lookup.ts) zet
+  gram = aantal × stuksgewicht en gooit onmogelijke extra's weg. **Google Search is sinds dec 2026 niet meer gratis**: Gemini 2.5
+  geeft 404 ("no longer available to new users") en Gemini 3 heeft Search alleen in de betaalde laag (5000/maand gratis, daarna
+  $14/1000). Daarom zoekt `lookupBrands` alleen op met secret `GEMINI_SEARCH_KEY` (sleutel van een apart Google-project mét
+  betaling) of `WEB_LOOKUP=on` (dan met `GEMINI_API_KEY`); modellen `gemini-3.5-flash-lite`, `gemini-3.5-flash` (of
+  `GEMINI_SEARCH_MODELS`); zonder `responseSchema`, JSON uit de tekst. Pure hulpfuncties + tests in
+  `supabase/functions/food-photo/lookup.ts` (in `npm test`; bij uitrollen beide bestanden meesturen). Waarden worden gecontroleerd
+  (kcal ≈ 4E+4K+9V). Gevonden → `opgezocht`, `bron`, `portie_gram`, gram = aantal × stuksgewicht. App: `brandFood` → product
+  `merk:<merk-naam>` (bron "Merkproduct", gaat vóór NEVO; eigen product met dezelfde naam wint); met `portie_gram` blijven de grammen
+  precies. Niet opgezocht → waarden van de AI zelf (oranje "schatting AI"), nooit NEVO "Hamburger rauw". `WEB_LOOKUP=off` zet het uit.
 - `Food.servingOnly` (alleen in porties): waarden per portie, `servingG` = rekengewicht 100. `amountText` toont alleen "1× portie",
   ProductScreen alleen porties (geen gram/keukenmaat), ManualScreen bewerkt waarden per portie, `cleanFood` (vrienden) staat dan
   tot 20000 kcal toe. Import (`fft-import`) kent ook `satFat`, `sugar`, `salt` en `servingOnly`.

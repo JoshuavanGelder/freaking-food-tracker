@@ -116,7 +116,11 @@ export function parsePhotoResult(raw: unknown): PhotoResult {
         if (n != null && typeof val !== 'undefined' && val !== null) item.per[key] = n;
       }
       const pg = num(o.portie_gram, 0, 3000);
-      if (pg && pg > 0) item.portionG = pg;
+      if (pg && pg > 0) {
+        item.portionG = pg;
+        // Hoeveelheid = aantal × stuksgewicht van het merk: precies houden (286 g, niet 290 g).
+        item.grams = Math.round(grams);
+      }
     }
     items.push(item);
     if (items.length >= MAX_ITEMS) break;

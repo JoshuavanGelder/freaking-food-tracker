@@ -277,6 +277,20 @@ test('merkproduct (Big Mac): eigen product met opgezochte waarden in plaats van 
   assert.equal(burger.brand, undefined);
   assert.equal(matchItem(burger, find()).source, 'nevo');
 
+  // niet opgezocht, wel stuksgewicht en verzadigd vet van de AI: precieze grammen, verzadigd vet gaat mee
+  const tasty = parsePhotoResult({
+    titel: 'Mac',
+    onderdelen: [{ naam: 'Single Big Tasty', zoekterm: 'hamburger', gram: 286, eenheid: 'g', zekerheid: 'midden', kcal: 234, eiwit: 12.6, koolhydraten: 13.3, vet: 14.3, verzadigd_vet: 6.1, merk: "McDonald's", aantal: 1, portie_gram: 286 }],
+    verborgen_vet: false,
+    opmerking: '',
+  }).items[0];
+  assert.equal(tasty.grams, 286);
+  assert.equal(tasty.web, undefined);
+  const t = matchItem(tasty, find());
+  assert.equal(t.food.per.satFat, 6.1);
+  assert.equal(t.food.servingG, 286);
+  assert.match(t.food.note ?? '', /Schatting/);
+
   // je eigen "Big Mac" (bijv. met verbeterde waarden) gaat voor
   const own = { ...brandFood(mac), id: 'eigen:bigmac', per: { kcal: 250, e: 12, k: 20, v: 12 } };
   const mine = matchItem(mac, find([own]));
