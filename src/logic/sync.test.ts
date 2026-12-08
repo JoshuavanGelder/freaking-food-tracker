@@ -216,3 +216,40 @@ test('ongewijzigde telefoon neemt een nieuwe standaard van de server over; een o
   const legacy: Remote = { ...none, library: { data: { foods: {}, favorites: [], favMeals: [], imports: [] }, updated_ms: 3000 } };
   assert.deepEqual(applyPull(s, snap, legacy, 'Joshua').state.weekdayDefaults, { '1': [item] });
 });
+
+test('barcode-koppelingen: zonder koppelingen blijft de hash gelijk, met koppelingen gaan ze mee', () => {
+  const plain = planPush(st(), EMPTY_SNAPSHOT, 'Joshua', 1000);
+  const empty = planPush(st({ barcodes: {} }), EMPTY_SNAPSHOT, 'Joshua', 1000);
+  assert.equal(plain.done.library, empty.done.library);
+  assert.equal('barcodes' in (empty.library ?? {}) && empty.library!.barcodes !== undefined, false);
+
+  const s = st({ foods: { [brood.id]: brood }, barcodes: { '8710400000001': brood.id } });
+  const plan = planPush(s, EMPTY_SNAPSHOT, 'Joshua', 1000);
+  assert.deepEqual(plan.library?.barcodes, { '8710400000001': brood.id });
+
+  // nieuwe telefoon krijgt ze terug
+  const remote: Remote = { ...none, library: { data: { foods: { [brood.id]: brood }, favorites: [], favMeals: [], imports: [], barcodes: { '8710400000001': brood.id } }, updated_ms: 500 } };
+  assert.deepEqual(applyPull(st(), EMPTY_SNAPSHOT, remote, 'Joshua').state.barcodes, { '8710400000001': brood.id });
+});
+
+test('barcode-koppelingen: samenvoegen laat de lokale winnen; een oudere app-versie wist ze niet', () => {
+  const s = st({ foods: { [brood.id]: brood, [kwark.id]: kwark }, barcodes: { '1111111111111': brood.id, '2222222222222': '' } });
+  const snap = afterPush(EMPTY_SNAPSHOT, planPush(s, EMPTY_SNAPSHOT, 'Joshua', 1000));
+
+  // lokaal gewijzigd + server nieuwer: samenvoegen
+  const dirty = { ...s, barcodes: { ...s.barcodes, '3333333333333': kwark.id } };
+  const server: Remote = {
+    ...none,
+    library: { data: { foods: {}, favorites: [], favMeals: [], imports: [], barcodes: { '2222222222222': kwark.id, '4444444444444': kwark.id } }, updated_ms: 2000 },
+  };
+  assert.deepEqual(applyPull(dirty, snap, server, 'Joshua').state.barcodes, {
+    '1111111111111': brood.id,
+    '2222222222222': '',
+    '3333333333333': kwark.id,
+    '4444444444444': kwark.id,
+  });
+
+  // ongewijzigd + serverrij van een oudere versie zonder het veld: lokale koppelingen blijven
+  const legacy: Remote = { ...none, library: { data: { foods: {}, favorites: [], favMeals: [], imports: [] }, updated_ms: 3000 } };
+  assert.deepEqual(applyPull(s, snap, legacy, 'Joshua').state.barcodes, s.barcodes);
+});

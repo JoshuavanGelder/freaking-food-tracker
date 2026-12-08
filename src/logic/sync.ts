@@ -8,7 +8,8 @@
 // - entries: logregels, per id (verwijderen = tombstone `deleted`)
 // - weights: per datum
 // - meta: profiel, doelen, recent en laatste porties, naam (één rij per gebruiker, nieuwste wint)
-// - library: eigen/bekende producten, favorieten, favoriete maaltijden, imports, standaard per weekdag (één rij per gebruiker)
+// - library: eigen/bekende producten, favorieten, favoriete maaltijden, imports, standaard per weekdag,
+//   eigen barcode-koppelingen (één rij per gebruiker)
 //
 // Geen runtime-imports uit andere logic-bestanden (alleen types), zie CLAUDE.md.
 
@@ -34,6 +35,8 @@ export type SyncState = {
   /** Standaard per weekdag ('0' = zondag) en de dagen waarvoor je het voorstel al hebt beantwoord. */
   weekdayDefaults?: Record<string, SyncDefaultItem[]>;
   defaultsDone?: string[];
+  /** Eigen barcode-koppelingen: barcode → product-id ('' = losgekoppeld), zie barcodes.ts. */
+  barcodes?: Record<string, string>;
 };
 
 export type SyncSnapshot = {
@@ -61,6 +64,8 @@ export type LibraryData = {
   imports: string[];
   weekdayDefaults: Record<string, SyncDefaultItem[]>;
   defaultsDone: string[];
+  /** Ontbreekt als er geen koppelingen zijn (dan blijft de hash gelijk aan die van oudere versies). */
+  barcodes?: Record<string, string>;
 };
 export type LibraryRow = { data: Partial<LibraryData> | null; updated_ms: number };
 
@@ -90,6 +95,9 @@ export function hashText(s: string): string {
 
 const h = (x: unknown) => hashText(stableStringify(x));
 
+/** Lege koppelingen = weglaten (zelfde als orUndefined in barcodes.ts; logic-bestanden importeren elkaar niet). */
+const nonEmpty = (m: Record<string, string> | undefined) => (m && Object.keys(m).length ? m : undefined);
+
 export const entryHash = (e: SyncEntry) => h([e.date, e.meal, e.grams, e.food]);
 export const weightHash = (w: WeightEntry) => String(w.kg);
 
@@ -104,6 +112,7 @@ export function libraryOf(s: SyncState): LibraryData {
     imports: s.imports,
     weekdayDefaults: s.weekdayDefaults ?? {},
     defaultsDone: s.defaultsDone ?? [],
+    barcodes: nonEmpty(s.barcodes),
   };
 }
 export const metaHash = (m: MetaData) => h(m);
@@ -222,7 +231,10 @@ function mergeLibrary(local: LibraryData, remote: Partial<LibraryData>): Library
   // per weekdag wint de lokale standaard; wat lokaal ontbreekt komt van de server
   const weekdayDefaults = { ...(remote.weekdayDefaults ?? {}), ...local.weekdayDefaults };
   const defaultsDone = [...local.defaultsDone, ...(remote.defaultsDone ?? []).filter((d) => !local.defaultsDone.includes(d))];
-  return { foods, favorites, favMeals, imports, weekdayDefaults, defaultsDone };
+  // per barcode wint de lokale koppeling (ook een losgekoppelde); wat lokaal ontbreekt komt van de server
+  const rb = remote.barcodes && typeof remote.barcodes === 'object' && !Array.isArray(remote.barcodes) ? remote.barcodes : {};
+  const barcodes = nonEmpty({ ...rb, ...(local.barcodes ?? {}) });
+  return { foods, favorites, favMeals, imports, weekdayDefaults, defaultsDone, barcodes };
 }
 
 /**
@@ -340,12 +352,15 @@ export function applyPull<S extends SyncState>(
         imports: data.imports ?? [],
         weekdayDefaults: data.weekdayDefaults ?? state.weekdayDefaults ?? {},
         defaultsDone: data.defaultsDone ?? state.defaultsDone ?? [],
+        // een oudere app-versie stuurt geen koppelingen mee: dan blijven de lokale staan
+        barcodes: nonEmpty(data.barcodes ?? state.barcodes),
       };
-      state = { ...state, ...next };
+      state = { ...state, ...next, barcodes: next.barcodes ?? {} };
       library = libraryHash(next);
     } else {
       // samenvoegen; het resultaat blijft "gewijzigd" en gaat bij de push omhoog
-      state = { ...state, ...mergeLibrary(local, l.data) };
+      const merged = mergeLibrary(local, l.data);
+      state = { ...state, ...merged, barcodes: merged.barcodes ?? {} };
     }
     libraryMs = l.updated_ms;
     changed = true;

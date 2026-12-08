@@ -7,6 +7,8 @@ import { MealId, mealLabel, useApp } from '../store';
 import { useNav } from '../nav';
 import { useGoal } from '../useGoal';
 import { NEVO, withNevoData } from '../data/nevo';
+import { codesFor, prettyCode } from '../logic/barcodes';
+import { Icon } from '../icons';
 import { PortionMicros } from './MicrosScreen';
 import { C, F } from '../theme';
 import { BackHeader, Button, Card, Chip, H1, HeartButton, IconButton, MacroTile, Row, Screen, Segmented, T } from '../ui';
@@ -21,12 +23,14 @@ export function ProductScreen({
   date,
   entryId,
   grams: initial,
+  linkedCode,
 }: {
   food: Food;
   meal: MealId;
   date: string;
   entryId?: string;
   grams?: number;
+  linkedCode?: string;
 }) {
   const { state, actions } = useApp();
   const nav = useNav();
@@ -177,6 +181,11 @@ export function ProductScreen({
         {food.note ? (
           <T size={12} color={C.warn}>
             {food.note}
+          </T>
+        ) : null}
+        {linkedCode ? (
+          <T size={13} weight="semibold" color={C.accent}>
+            Barcode {prettyCode(linkedCode)} is gekoppeld aan dit product.
           </T>
         ) : null}
         {entryId ? null : (
@@ -405,7 +414,71 @@ export function ProductScreen({
         disabled={!valid}
       />
       {entryId ? <Button variant="danger" label="Verwijderen" onPress={remove} /> : null}
+
+      {showMaat ? <BarcodeCard food={food} meal={meal} date={date} /> : null}
     </Screen>
+  );
+}
+
+/**
+ * Barcodes van dit product: elke barcode hier laat de scanner meteen dit product openen. Eén product kan meerdere
+ * barcodes hebben (bijv. spinazie van verschillende merken); één barcode hoort altijd bij één product.
+ */
+function BarcodeCard({ food, meal, date }: { food: Food; meal: MealId; date: string }) {
+  const { state, actions } = useApp();
+  const nav = useNav();
+  const codes = codesFor(state.barcodes, food);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  return (
+    <Card style={{ gap: 10 }}>
+      <T size={15} weight="bold">
+        Barcodes
+      </T>
+      {codes.length ? (
+        codes.map((c) => (
+          <Row key={c.code} style={{ gap: 10, minHeight: 36 }}>
+            <Icon name="barcode" size={18} color={C.muted} />
+            <T size={15} style={{ flex: 1 }}>
+              {prettyCode(c.code)}
+            </T>
+            {!c.removable ? (
+              <T size={12} color={C.muted}>
+                van het product
+              </T>
+            ) : confirm === c.code ? (
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    actions.unlinkBarcode(c.code);
+                    setConfirm(null);
+                  }}
+                  hitSlop={8}
+                >
+                  <T size={13} weight="bold" color={C.warn}>
+                    Loskoppelen
+                  </T>
+                </Pressable>
+                <IconButton icon="close" label="Toch niet" onPress={() => setConfirm(null)} iconSize={16} size={36} />
+              </>
+            ) : (
+              <IconButton icon="close" label={`Barcode ${c.code} loskoppelen`} onPress={() => setConfirm(c.code)} iconSize={16} size={36} />
+            )}
+          </Row>
+        ))
+      ) : (
+        <T size={13} color={C.muted} style={{ lineHeight: 19 }}>
+          Nog geen barcode. Koppel er een of meer (bijv. van verschillende merken), dan opent de scanner meteen dit product.
+        </T>
+      )}
+      <Button
+        small
+        variant="outline"
+        icon="barcode"
+        label={codes.length ? 'Nog een barcode koppelen' : 'Barcode koppelen'}
+        onPress={() => nav.push({ name: 'scan', meal, date, linkTo: food })}
+      />
+    </Card>
   );
 }
 

@@ -5,6 +5,7 @@ import { Food, amountText, searchFoods, unitOf } from '../logic/off';
 import { nevoToFood, searchIn } from '../logic/nevo';
 import { recentForMeal, searchMine } from '../logic/mine';
 import { NEVO } from '../data/nevo';
+import { prettyCode } from '../logic/barcodes';
 import { MealId, mealLabel, useApp } from '../store';
 import { useNav } from '../nav';
 import { C, F, shadow } from '../theme';
@@ -17,7 +18,11 @@ function mealRecentInit(state: { log: { meal: MealId; food: Food }[] }, meal: Me
   return !picking && state.log.some((e) => e.meal === meal);
 }
 
-export function AddScreen({ meal, date }: { meal: MealId; date: string }) {
+/**
+ * Zoeken en toevoegen. Met `linkCode` (vanaf de scanner) werkt het scherm als kiezer: het product waarop je tikt
+ * wordt aan die barcode gekoppeld, zodat de scanner het de volgende keer meteen vindt.
+ */
+export function AddScreen({ meal, date, linkCode }: { meal: MealId; date: string; linkCode?: string }) {
   const { state, actions } = useApp();
   const nav = useNav();
   const [tab, setTab] = useState<TabId>(mealRecentInit(state, meal, !!nav.pickFor) ? 'recent' : 'fav');
@@ -69,12 +74,20 @@ export function AddScreen({ meal, date }: { meal: MealId; date: string }) {
   // Lijkt de zoekopdracht op een beschrijving ("2 kiwi's en een banaan")? Dan bieden we de AI bovenaan aan.
   const words = query.trim().split(/\s+/).filter(Boolean);
   const looksLikeMeal = searching && (/\d|,|\ben\b|\bmet\b/i.test(query) || words.length >= 3);
-  const askAi = () => nav.push({ name: 'photo', meal, date, text: query.trim() });
+  const askAi = () => nav.push({ name: 'photo', meal, date, text: query.trim(), barcode: linkCode });
+  const manual = () => nav.push({ name: 'manual', meal, date, barcode: linkCode });
   const aiButton = !pickMeal && searching ? (
     <Button small variant={looksLikeMeal ? 'primary' : 'ghost'} icon="edit" label="Laat de AI dit invullen" onPress={askAi} />
   ) : null;
 
-  const open = (food: Food) => nav.push({ name: 'product', food, meal, date, grams: state.lastPortion[food.id] });
+  const open = (food: Food) => {
+    if (linkCode) {
+      actions.linkBarcode(linkCode, food);
+      nav.replace({ name: 'product', food, meal, date, grams: state.lastPortion[food.id], linkedCode: linkCode });
+      return;
+    }
+    nav.push({ name: 'product', food, meal, date, grams: state.lastPortion[food.id] });
+  };
   const byIds = (ids: string[]) => ids.map((id) => state.foods[id]).filter(Boolean) as Food[];
   // Recent voor deze maaltijd: producten die je eerder bij precies deze maaltijd hebt gelogd, nieuwste eerst.
   const mealRecent = useMemo(() => (pickMeal ? [] : recentForMeal(state.log, state.foods, meal, Infinity)), [state.log, state.foods, meal, pickMeal]);
@@ -104,7 +117,21 @@ export function AddScreen({ meal, date }: { meal: MealId; date: string }) {
 
   return (
     <Screen>
-      <BackHeader title={pickMeal ? `Toevoegen aan ${pickMeal.name}` : `Toevoegen aan ${mealLabel(meal)}`} onBack={nav.back} />
+      <BackHeader
+        title={linkCode ? 'Product voor barcode' : pickMeal ? `Toevoegen aan ${pickMeal.name}` : `Toevoegen aan ${mealLabel(meal)}`}
+        onBack={nav.back}
+      />
+
+      {linkCode ? (
+        <View style={{ borderRadius: 16, paddingVertical: 12, paddingHorizontal: 16, backgroundColor: C.accentTint, gap: 4 }}>
+          <T size={15} weight="bold">
+            Barcode {prettyCode(linkCode)}
+          </T>
+          <T size={13} color={C.soft} style={{ lineHeight: 19 }}>
+            Tik op het product dat erbij hoort, bijv. de NEVO-variant. De scanner vindt het daarna meteen. Staat het er niet bij? Laat de AI het etiket lezen of voer het zelf in.
+          </T>
+        </View>
+      ) : null}
 
       <View>
         <View style={{ position: 'absolute', left: 16, top: 14, zIndex: 1 }}>
@@ -116,6 +143,7 @@ export function AddScreen({ meal, date }: { meal: MealId; date: string }) {
           onChangeText={onType}
           onSubmitEditing={search}
           returnKeyType="search"
+          autoFocus={!!linkCode}
           placeholder="Zoek een product, bijv. kwark"
           placeholderTextColor="#9A9D96"
           style={{
@@ -138,12 +166,28 @@ export function AddScreen({ meal, date }: { meal: MealId; date: string }) {
         ) : null}
       </View>
 
-      <Row style={{ gap: 10 }}>
-        <Button label="Scan barcode" icon="barcode" onPress={() => nav.push({ name: 'scan', meal, date })} style={{ flex: 1 }} />
-        {!pickMeal ? (
-          <Button label="Foto" icon="camera" variant="outline" onPress={() => nav.push({ name: 'photo', meal, date })} style={{ flex: 1 }} />
-        ) : null}
-      </Row>
+      {linkCode ? (
+        <Row style={{ gap: 10 }}>
+          {!pickMeal ? (
+            <Button
+              small
+              label="Etiket (AI)"
+              icon="camera"
+              variant="outline"
+              onPress={() => nav.push({ name: 'photo', meal, date, barcode: linkCode })}
+              style={{ flex: 1 }}
+            />
+          ) : null}
+          <Button small label="Zelf invoeren" icon="edit" variant="outline" onPress={manual} style={{ flex: 1 }} />
+        </Row>
+      ) : (
+        <Row style={{ gap: 10 }}>
+          <Button label="Scan barcode" icon="barcode" onPress={() => nav.push({ name: 'scan', meal, date })} style={{ flex: 1 }} />
+          {!pickMeal ? (
+            <Button label="Foto" icon="camera" variant="outline" onPress={() => nav.push({ name: 'photo', meal, date })} style={{ flex: 1 }} />
+          ) : null}
+        </Row>
+      )}
 
       {searching ? (
         <View style={{ gap: 8 }}>
@@ -185,10 +229,10 @@ export function AddScreen({ meal, date }: { meal: MealId; date: string }) {
               </T>
               {results.length ? list(results) : null}
               {results.length || nevoHits.length || mineHits.length ? (
-                <Button small variant="ghost" label="Staat het er niet bij? Zelf invoeren" onPress={() => nav.push({ name: 'manual', meal, date })} />
+                <Button small variant="ghost" label="Staat het er niet bij? Zelf invoeren" onPress={manual} />
               ) : (
                 <Empty title="Niets gevonden" text="Probeer een ander woord, of voer het product zelf in.">
-                  <Button small variant="outline" label="Zelf invoeren" onPress={() => nav.push({ name: 'manual', meal, date })} />
+                  <Button small variant="outline" label="Zelf invoeren" onPress={manual} />
                 </Empty>
               )}
             </>
@@ -236,7 +280,7 @@ export function AddScreen({ meal, date }: { meal: MealId; date: string }) {
 
           {tab === 'fav' ? (
             <View style={{ gap: 8 }}>
-              {!pickMeal ? (
+              {!pickMeal && !linkCode ? (
                 <>
                   <Row style={{ justifyContent: 'space-between' }}>
                     <T size={13} weight="bold" color={C.muted}>
@@ -301,7 +345,7 @@ export function AddScreen({ meal, date }: { meal: MealId; date: string }) {
                 title={own.length ? 'Nog iets missen?' : 'Nog geen eigen producten'}
                 text="Staat iets niet in de database? Voer de voedingswaarden van het etiket in en bewaar het hier. Recepten komen in fase 2."
               >
-                <Button small variant="outline" label="Product maken" onPress={() => nav.push({ name: 'manual', meal, date })} />
+                <Button small variant="outline" label="Product maken" onPress={manual} />
               </Empty>
             </View>
           ) : null}

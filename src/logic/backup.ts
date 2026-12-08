@@ -26,6 +26,8 @@ export type BackupState = {
   imports: string[];
   /** Standaard per weekdag; ontbreekt in oudere reservekopieën. */
   weekdayDefaults?: WeekdayDefaults;
+  /** Eigen barcode-koppelingen (barcode → product-id, '' = losgekoppeld); ontbreekt in oudere reservekopieën. */
+  barcodes?: Record<string, string>;
 };
 
 export type ParsedBackup = { exportedAt: string; state: BackupState; skipped: number };
@@ -67,6 +69,16 @@ function weekdayDefaultsOf(raw: any): WeekdayDefaults {
     if (!/^[0-6]$/.test(k) || !Array.isArray(v)) continue;
     const items = v.filter(isDefaultItem);
     if (items.length) out[k] = items as WeekdayDefaults[string];
+  }
+  return out;
+}
+
+/** Zelfde controle als parseBarcodes in barcodes.ts (dubbel, want logic-bestanden importeren elkaar niet). */
+function barcodesOf(raw: any): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [code, id] of Object.entries(raw)) {
+    if (/^\d{6,14}$/.test(code) && typeof id === 'string' && id.length <= 200) out[code] = id;
   }
   return out;
 }
@@ -130,6 +142,7 @@ export function parseBackup(text: string): BackupParse {
     favMeals: keep(b.favMeals, isFavMeal),
     imports: strings(b.imports),
     weekdayDefaults: weekdayDefaultsOf(b.weekdayDefaults),
+    barcodes: barcodesOf(b.barcodes),
   };
   return { ok: true, backup: { exportedAt: typeof raw.exportedAt === 'string' ? raw.exportedAt : '', state, skipped } };
 }
@@ -181,6 +194,8 @@ export function mergeBackup<S extends BackupState>(current: S, backup: BackupSta
     imports,
     // een standaard die al op de telefoon staat blijft; ontbrekende weekdagen komen erbij
     weekdayDefaults: { ...(backup.weekdayDefaults ?? {}), ...(current.weekdayDefaults ?? {}) },
+    // een koppeling die al op de telefoon staat blijft; ontbrekende barcodes komen erbij
+    barcodes: { ...(backup.barcodes ?? {}), ...(current.barcodes ?? {}) },
   };
   return {
     state,

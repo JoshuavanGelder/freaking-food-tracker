@@ -161,10 +161,10 @@ function Root() {
         screen = null;
         break;
       case 'scan':
-        screen = <ScanScreen key={stack.length} meal={route.meal} date={route.date} />;
+        screen = <ScanScreen key={stack.length} meal={route.meal} date={route.date} linkTo={route.linkTo} />;
         break;
       case 'photo':
-        screen = <PhotoScreen key={stack.length} meal={route.meal} date={route.date} text={route.text} />;
+        screen = <PhotoScreen key={stack.length} meal={route.meal} date={route.date} text={route.text} barcode={route.barcode} />;
         break;
       case 'product':
         screen = (
@@ -175,6 +175,7 @@ function Root() {
             date={route.date}
             entryId={route.entryId}
             grams={route.grams}
+            linkedCode={route.linkedCode}
           />
         );
         break;
@@ -230,7 +231,7 @@ function Root() {
   const addSlot =
     addRoute && addRoute.name === 'add' && (state.profile || false) ? (
       <View key="add-slot" style={{ flex: 1, display: route.name === 'add' ? 'flex' : 'none' }}>
-        <AddScreen key={addIndex + 1} meal={addRoute.meal} date={addRoute.date} />
+        <AddScreen key={addIndex + 1} meal={addRoute.meal} date={addRoute.date} linkCode={addRoute.linkCode} />
       </View>
     ) : null;
 

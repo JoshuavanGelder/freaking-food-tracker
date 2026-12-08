@@ -7,6 +7,7 @@ import { BackupState, mergeBackup } from './logic/backup';
 import type { SyncState } from './logic/sync';
 import { applyFrom, plainGoals, recordChange } from './logic/goalhistory';
 import { DefaultItem, WeekdayDefaults, defaultFromDay, markDone, weekdayOf } from './logic/dayplan';
+import { BarcodeMap, linkCode, moveLinks, unlinkCode } from './logic/barcodes';
 
 export type MealId = 'ontbijt' | 'lunch' | 'diner' | 'snacks';
 
@@ -49,6 +50,8 @@ export type AppState = {
   /** Standaard per weekdag ('0' = zondag) en de dagen waarvoor je het voorstel al hebt beantwoord. */
   weekdayDefaults: WeekdayDefaults;
   defaultsDone: string[];
+  /** Eigen barcode-koppelingen: barcode → product-id ('' = losgekoppeld). Zie logic/barcodes.ts. */
+  barcodes: BarcodeMap;
 };
 
 const EMPTY: AppState = {
@@ -65,6 +68,7 @@ const EMPTY: AppState = {
   imports: [],
   weekdayDefaults: {},
   defaultsDone: [],
+  barcodes: {},
 };
 
 const KEY = 'fft-state-v1';
@@ -103,6 +107,9 @@ type Actions = {
   toggleFavorite: (food: Food) => void;
   /** Bewaart een product. `replacesId`: het product dat hiermee wordt vervangen (de favoriet verhuist mee). */
   saveFood: (food: Food, replacesId?: string) => void;
+  /** Koppelt een barcode aan dit product (een eerdere koppeling van die barcode vervalt) en bewaart het product. */
+  linkBarcode: (code: string, food: Food) => void;
+  unlinkBarcode: (code: string) => void;
   addWeight: (date: string, kg: number) => void;
   removeWeight: (date: string) => void;
   toggleFavMeal: (name: string, items: FavMealItem[]) => void;
@@ -211,6 +218,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       saveFood: (food, replacesId) =>
         setState((s) => {
           const next = { ...s, foods: { ...s.foods, [food.id]: food } };
+          // Barcodes van het oude product horen voortaan bij de aangepaste versie.
+          if (replacesId) next.barcodes = moveLinks(s.barcodes ?? {}, replacesId, food.id);
           if (replacesId && replacesId !== food.id && s.favorites.includes(replacesId)) {
             // Een aangepaste favoriet blijft op dezelfde plek in de lijst staan.
             const favs = s.favorites.filter((id) => id !== food.id);
@@ -218,6 +227,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
           return next;
         }),
+      linkBarcode: (code, food) =>
+        setState((s) => ({
+          ...s,
+          // Een al bewaarde versie (bijv. met jouw portiegrootte) blijft staan.
+          foods: s.foods[food.id] ? s.foods : { ...s.foods, [food.id]: food },
+          barcodes: linkCode(s.barcodes ?? {}, code, food.id),
+        })),
+      unlinkBarcode: (code) => setState((s) => ({ ...s, barcodes: unlinkCode(s.barcodes ?? {}, code) })),
       addWeight: (date, kg) =>
         setState((s) => ({ ...s, weights: [...s.weights.filter((w) => w.date !== date), { date, kg }] })),
       removeWeight: (date) => setState((s) => ({ ...s, weights: s.weights.filter((w) => w.date !== date) })),

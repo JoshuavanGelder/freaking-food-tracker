@@ -3,6 +3,7 @@
 // en je eigen producten; alleen als daar niets bij past, gebruiken we de schatting van de AI.
 // Foto van een etiket of een screenshot met voedingswaarden: dan gelden precies die waarden (bron "Van etiket"); de naam kun je
 // aanpassen en zonder portiegewicht tel je in porties. Merkproducten (Big Mac): eigen product met op internet opgezochte waarden.
+// Met `barcode` (vanaf de scanner, als de barcode niet werkte): het herkende product wordt aan die barcode gekoppeld.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, TextInput, View } from 'react-native';
@@ -18,7 +19,8 @@ import { cloudConfigured, recognizeFood, useCloudStatus } from '../cloud';
 import { MEALS, MealId, itemsKey, mealLabel, useApp } from '../store';
 import { useNav } from '../nav';
 import { C, F, shadow } from '../theme';
-import { BackHeader, Button, Card, Empty, IconButton, Row, Screen, Segmented, T } from '../ui';
+import { BackHeader, Button, Card, Chip, Empty, IconButton, Row, Screen, Segmented, T } from '../ui';
+import { prettyCode } from '../logic/barcodes';
 
 const IM: any = IMns;
 
@@ -86,7 +88,7 @@ const amountOf = (f: Food, grams: number) => (portionOnly(f) ? countText(grams /
 const LABEL_FALLBACK = 'Product van etiket';
 const CONF_LABEL: Record<Confidence, string> = { hoog: 'hoeveelheid vrij zeker', midden: 'hoeveelheid geschat', laag: 'hoeveelheid onzeker' };
 
-export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; date: string; text?: string }) {
+export function PhotoScreen({ meal: startMeal, date, text, barcode }: { meal: MealId; date: string; text?: string; barcode?: string }) {
   const { state, actions } = useApp();
   const nav = useNav();
   const cloud = useCloudStatus();
@@ -96,6 +98,8 @@ export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; dat
   const [lines, setLines] = useState<Line[]>([]);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  /** Welke regel aan de barcode wordt gekoppeld (alleen met `barcode`). */
+  const [linkKey, setLinkKey] = useState<string | null>(null);
 
   const find: Finders = useMemo(
     () => ({
@@ -119,9 +123,10 @@ export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; dat
       const reply = await recognizeFood(images, hint.trim());
       const result = parsePhotoResult(reply.result);
       const matches = matchAll(result, find);
-      setLines(
-        matches.map((m) => ({ key: nextKey(), food: m.food, grams: m.grams, text: amountOf(m.food, m.grams), source: m.source, item: m.item, alternatives: m.alternatives })),
-      );
+      const next: Line[] = matches.map((m) => ({ key: nextKey(), food: m.food, grams: m.grams, text: amountOf(m.food, m.grams), source: m.source, item: m.item, alternatives: m.alternatives }));
+      setLines(next);
+      // Voor de barcode: liefst het product van het etiket, anders het eerste.
+      setLinkKey((next.find((l) => l.source === 'label') ?? next[0])?.key ?? null);
       setPhase({ kind: 'result', uris, title: result.title, note: result.note, hiddenFat: result.hiddenFat, used: reply.used, limit: reply.limit });
     } catch (e: any) {
       setPhase({ kind: 'error', message: e?.message ?? 'Herkennen lukte niet. Probeer het opnieuw.' });
@@ -224,11 +229,23 @@ export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; dat
   const title =
     phase.kind !== 'result' ? 'Maaltijd' : items.length === 1 && lines.length === 1 && lines[0].source === 'label' ? items[0].food.name : phase.title;
 
+  // Het product dat aan de barcode wordt gekoppeld (zelfde versie als in `items`, dus met de naam die je gaf).
+  const linkLine = barcode ? (valid.find((l) => l.key === linkKey) ?? valid[0]) : undefined;
+  const linkFood = linkLine ? items[valid.indexOf(linkLine)]?.food : undefined;
+
   const logIt = (asFav: boolean) => {
     if (!items.length) return;
+    if (barcode && linkFood) actions.linkBarcode(barcode, linkFood);
     if (asFav && !state.favMeals.some((f) => itemsKey(f.items) === itemsKey(items))) actions.toggleFavMeal(title, items);
     actions.addFavMealTo({ id: 'foto', name: title, items }, date, meal);
     nav.home();
+  };
+
+  /** Alleen bewaren en koppelen, zonder iets in je dagboek te zetten; daarna het productscherm. */
+  const linkOnly = () => {
+    if (!barcode || !linkFood) return;
+    actions.linkBarcode(barcode, linkFood);
+    nav.replace({ name: 'product', food: linkFood, meal, date, linkedCode: barcode });
   };
 
   if (!cloudConfigured || !signedIn) {
@@ -258,6 +275,15 @@ export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; dat
               </T>
               <T size={14} color={C.soft} style={{ lineHeight: 20 }}>
                 {phase.message}
+              </T>
+            </Card>
+          ) : barcode ? (
+            <Card style={{ backgroundColor: C.accentTint, shadowOpacity: 0, elevation: 0, gap: 4 }}>
+              <T size={15} weight="bold">
+                Barcode {prettyCode(barcode)}
+              </T>
+              <T size={14} color={C.soft} style={{ lineHeight: 20 }}>
+                Maak een foto van het etiket met de voedingswaarden (en liefst de naam). De AI neemt de waarden over en het product wordt aan deze barcode gekoppeld, zodat de scanner het de volgende keer meteen vindt.
               </T>
             </Card>
           ) : (
@@ -387,6 +413,30 @@ export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; dat
             <Button small variant="ghost" icon="plus" label="Iets toevoegen dat mist" onPress={() => setAdding(true)} />
           )}
 
+          {barcode && linkLine && linkFood ? (
+            <Card style={{ gap: 8 }}>
+              <T size={15} weight="bold">
+                Barcode {prettyCode(barcode)}
+              </T>
+              {valid.length > 1 ? (
+                <>
+                  <T size={13} color={C.muted}>
+                    Welk product hoort bij deze barcode?
+                  </T>
+                  <Row style={{ gap: 8, flexWrap: 'wrap' }}>
+                    {valid.map((l, i) => (
+                      <Chip key={l.key} wide label={items[i].food.name} on={l.key === linkLine.key} onPress={() => setLinkKey(l.key)} />
+                    ))}
+                  </Row>
+                </>
+              ) : (
+                <T size={13} color={C.muted} style={{ lineHeight: 19 }}>
+                  Wordt gekoppeld aan "{linkFood.name}". De scanner vindt het daarna meteen.
+                </T>
+              )}
+            </Card>
+          ) : null}
+
           <View style={{ gap: 6 }}>
             <T size={13} weight="semibold" color={C.muted}>
               Toevoegen aan
@@ -403,6 +453,7 @@ export function PhotoScreen({ meal: startMeal, date, text }: { meal: MealId; dat
             disabled={!items.length}
             onPress={() => logIt(true)}
           />
+          {barcode && linkFood ? <Button small variant="ghost" icon="barcode" label="Alleen koppelen, niet toevoegen" onPress={linkOnly} /> : null}
           <Button small variant="ghost" icon={phase.uris.length ? 'camera' : 'edit'} label={phase.uris.length > 1 ? 'Nieuwe foto’s' : phase.uris.length ? 'Nieuwe foto' : 'Beschrijving aanpassen'} onPress={() => setPhase({ kind: 'start' })} />
 
           <T size={12} color={C.muted} style={{ lineHeight: 17 }}>

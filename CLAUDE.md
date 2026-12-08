@@ -141,6 +141,17 @@ te volgen en gewicht bij te houden. Eigenaar: Joshua van Gelder (Nederlands; ant
 - `Food.servingOnly` (alleen in porties): waarden per portie, `servingG` = rekengewicht 100. `amountText` toont alleen "1× portie",
   ProductScreen alleen porties (geen gram/keukenmaat), ManualScreen bewerkt waarden per portie, `cleanFood` (vrienden) staat dan
   tot 20000 kcal toe. Import (`fft-import`) kent ook `satFat`, `sugar`, `salt` en `servingOnly`.
+- Eigen barcode-koppelingen (`src/logic/barcodes.ts`, getest): `AppState.barcodes` = barcode → product-id; **één barcode hoort bij
+  één product, één product kan meerdere barcodes hebben** (bijv. spinazie van drie merken → NEVO "Spinazie rauw"). `''` = bewust
+  losgekoppeld (tombstone, zodat samenvoegen met cloud/reservekopie het niet terugzet). `resolveBarcode`: eerst de koppeling, dan
+  de oude manier (`eigen:<code>` / `off:<code>`), dan Open Food Facts. Acties `linkBarcode(code, food)` (bewaart het product als
+  het nog niet in `foods` staat) en `unlinkBarcode`; `saveFood(food, replacesId)` verhuist de koppelingen mee (`moveLinks`).
+  Zit in de cloud-`library` (veld weggelaten als het leeg is, zodat de hash niet verandert; per barcode wint lokaal; een oudere
+  app-versie zonder het veld wist niets) en in de reservekopie. Schermen: ScanScreen (onbekend → "Koppel aan een product" =
+  route `add` met `linkCode` (zoeken als kiezer), "Etiket (AI)" = route `photo` met `barcode`, "Zelf invoeren" = `manual` met
+  `barcode`; gevonden → "Klopt niet? Ander product koppelen"; route `scan` met `linkTo` = alleen lezen en na bevestiging koppelen),
+  ProductScreen-kaart "Barcodes" (lijst, loskoppelen, "Barcode koppelen"), PhotoScreen (kies welke regel de barcode krijgt,
+  "Alleen koppelen, niet toevoegen"). Route `product` heeft `linkedCode` voor de melding "Barcode … is gekoppeld".
 - `modules/barcode-photo`: lokale Expo-module met zxing-cpp voor de fotoscan.
 - Schermen in `src/screens/`, UI-bouwstenen in `src/ui.tsx`, kleuren/fonts in `src/theme.ts` (accent #15803D).
 

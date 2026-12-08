@@ -91,8 +91,10 @@ export function ManualScreen({
       source: 'eigen',
     };
     actions.saveFood(food, base?.id);
+    // Vanaf de scanner: deze barcode hoort voortaan bij dit product (ook als hij eerder ergens anders bij hoorde).
+    if (barcode) actions.linkBarcode(barcode, food);
     if (editOnly) nav.back();
-    else nav.replace({ name: 'product', food, meal, date });
+    else nav.replace({ name: 'product', food, meal, date, linkedCode: barcode });
   };
 
   return (

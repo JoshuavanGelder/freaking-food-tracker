@@ -25,6 +25,7 @@ function state(over: Partial<BackupState> = {}): BackupState {
     favMeals: [],
     imports: [],
     weekdayDefaults: {},
+    barcodes: {},
     ...over,
   };
 }
@@ -164,4 +165,22 @@ test('oude reservekopie zonder standaarden geeft een lege lijst', () => {
   const r = parseBackup(exportToText(buildExport('all', '2026-10-03', '2026-10-03T14:00:00.000Z', old, old)));
   assert.ok(r.ok);
   assert.deepEqual(r.backup.state.weekdayDefaults, {});
+});
+
+test('terugzetten: barcode-koppelingen komen mee, een koppeling op de telefoon wint', () => {
+  const backup = state({ foods: { [brood.id]: brood, [soep.id]: soep }, barcodes: { '1111111111111': brood.id, '2222222222222': soep.id, abc: 'x' } as any });
+  const r = parseBackup(exportText(backup));
+  assert.ok(r.ok);
+  assert.deepEqual(r.backup.state.barcodes, { '1111111111111': brood.id, '2222222222222': soep.id });
+  const current = state({ barcodes: { '2222222222222': '' } });
+  const { state: merged } = mergeBackup(current, r.backup.state, false);
+  assert.deepEqual(merged.barcodes, { '1111111111111': brood.id, '2222222222222': '' });
+});
+
+test('oude reservekopie zonder barcode-koppelingen geeft een lege lijst', () => {
+  const old: any = { ...full };
+  delete old.barcodes;
+  const r = parseBackup(exportToText(buildExport('all', '2026-10-03', '2026-10-03T14:00:00.000Z', old, old)));
+  assert.ok(r.ok);
+  assert.deepEqual(r.backup.state.barcodes, {});
 });

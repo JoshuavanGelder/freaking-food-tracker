@@ -7,10 +7,14 @@ export type Tab = 'today' | 'weight' | 'friends' | 'goals';
 
 export type Route =
   | { name: 'tabs' }
-  | { name: 'add'; meal: MealId; date: string }
-  | { name: 'scan'; meal: MealId; date: string }
-  | { name: 'photo'; meal: MealId; date: string; text?: string }
-  | { name: 'product'; food: Food; meal: MealId; date: string; entryId?: string; grams?: number }
+  /** `linkCode`: zoeken als kiezer; het gekozen product wordt aan deze barcode gekoppeld. */
+  | { name: 'add'; meal: MealId; date: string; linkCode?: string }
+  /** `linkTo`: alleen een barcode lezen en aan dit product koppelen (niets opzoeken). */
+  | { name: 'scan'; meal: MealId; date: string; linkTo?: Food }
+  /** `barcode`: het herkende product wordt aan deze barcode gekoppeld. */
+  | { name: 'photo'; meal: MealId; date: string; text?: string; barcode?: string }
+  /** `linkedCode`: net aan deze barcode gekoppeld (alleen voor de melding bovenaan). */
+  | { name: 'product'; food: Food; meal: MealId; date: string; entryId?: string; grams?: number; linkedCode?: string }
   | { name: 'manual'; meal: MealId; date: string; barcode?: string; base?: Food; editOnly?: boolean }
   | { name: 'favmeal'; id: string }
   | { name: 'profile' }
