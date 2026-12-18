@@ -120,6 +120,9 @@ te volgen en gewicht bij te houden. Eigenaar: Joshua van Gelder (Nederlands; ant
   toevoegen aan een maaltijd (`addFavMealTo`) en eventueel als favoriete maaltijd. Foto wordt niet bewaard.
   Functie uitrollen: Supabase-koppeling `deploy_edge_function` (verify_jwt false) werkt wel; kopie staat in de repo.
   gemini-3.5-flash geeft soms 503 (druk); de functie valt dan terug op het volgende model (zie logs `function_logs`).
+  Google blijft soms ook gewoon stil (dec 2026: 504 na 150 s, want zonder grens kwam het volgende model nooit aan de beurt).
+  `race.ts` (`firstGood`, getest): na 20 s stilte (25 s bij 3+ foto's) start het volgende model ernaast, eerste bruikbare antwoord
+  wint, uiterlijk 90 s. Bij uitrollen dus **drie** bestanden meesturen: index.ts, lookup.ts, race.ts. Logs tonen model + duur.
   Etiket of screenshot met voedingswaarden (bijv. bezorgapp): de AI neemt de getallen over (`etiket: true`, `per_portie`,
   extra `vezels`/`verzadigd_vet`/`suikers`/`zout`). `labelItem` in photofood.ts: per 100 g zo overnemen; per portie mét gewicht
   omrekenen; per portie zónder gewicht (of > 900 kcal/100 g) → `servingOnly`. `labelFood` maakt product `label:<naam>-<kcal>`

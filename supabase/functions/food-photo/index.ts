@@ -27,8 +27,13 @@
 // Uitrollen zonder JWT-controle door de gateway (verify_jwt = false): de functie controleert de login zelf via use_photo().
 
 import { lookupPrompt, mergeLookup, parseLookup, sourcesOf, textOf, tidyItems, toLookup } from './lookup.ts';
+import { firstGood, type Outcome } from './race.ts';
 
-const DEFAULT_MODELS = ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-flash-latest'];
+const DEFAULT_MODELS = ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-flash-latest'];
+// Blijft een model zo lang stil, dan start het volgende ernaast (zie race.ts). Meer foto's = langer antwoord, dus meer geduld.
+const STAGGER_MS = 20_000;
+const STAGGER_MANY_MS = 25_000;
+const DEADLINE_MS = 90_000; // Supabase stopt de hele functie 150 s na het opstarten, ook als een tweede aanvraag later begon (546)
 // Google Search: de gratis 2.5-modellen zijn sinds december 2026 weg voor nieuwe gebruikers (404), en Gemini 3 heeft Google
 // Search alleen in de betaalde laag (5000 zoekopdrachten per maand gratis, daarna betaald). Daarom zoekt de functie alleen op
 // als er een sleutel van een project mét betaling is ingesteld (GEMINI_SEARCH_KEY), of met WEB_LOOKUP=on (dan GEMINI_API_KEY).
@@ -182,8 +187,8 @@ async function askGemini(key: string, models: string[], images: string[], hint: 
   const parts = images.length
     ? [...images.map((data) => ({ inline_data: { mime_type: 'image/jpeg', data } })), { text: hint ? `${PHOTO_PROMPT}\n\nHint van de gebruiker: ${hint}` : PHOTO_PROMPT }]
     : [{ text: `${TEXT_PROMPT}\n\nBeschrijving van de gebruiker: ${hint}` }];
-  let last: Gemini = { ok: false, status: 502, message: 'Geen model beschikbaar.' };
-  for (const model of models) {
+  const ask = async (model: string, signal: AbortSignal): Promise<Outcome<unknown>> => {
+    const t = Date.now();
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
       headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
@@ -191,6 +196,7 @@ async function askGemini(key: string, models: string[], images: string[], hint: 
         contents: [{ role: 'user', parts }],
         generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, temperature: 0.2 },
       }),
+      signal,
     });
     const body = await res.text();
     if (res.ok) {
@@ -198,26 +204,24 @@ async function askGemini(key: string, models: string[], images: string[], hint: 
         const b = JSON.parse(body);
         const out: string = (b?.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('');
         const clean = out.replace(/^\s*```(?:json)?/i, '').replace(/```\s*$/, '').trim();
-        return { ok: true, data: JSON.parse(clean), model };
+        const value: unknown = JSON.parse(clean);
+        console.log(`gemini ${model}: gelukt in ${Date.now() - t} ms (${images.length} foto's)`);
+        return { ok: true, value };
       } catch {
-        last = { ok: false, status: 502, message: 'De AI gaf een onleesbaar antwoord. Probeer het opnieuw.' };
-        continue;
+        console.log(`gemini ${model}: onleesbaar antwoord na ${Date.now() - t} ms`);
+        return { ok: false, status: 502, message: 'De AI gaf een onleesbaar antwoord. Probeer het opnieuw.' };
       }
     }
-    console.log(`gemini ${model}: ${res.status} ${body.slice(0, 300)}`);
-    // Model bestaat niet (meer), is niet gratis of zit aan zijn limiet: probeer het volgende.
-    if (res.status === 404 || res.status === 429 || res.status === 400 || res.status === 403 || res.status >= 500) {
-      last =
-        res.status === 429
-          ? { ok: false, status: 429, message: 'De gratis AI-limiet is even bereikt. Probeer het over een paar minuten opnieuw.' }
-          : res.status === 400 && /API key/i.test(body)
-            ? { ok: false, status: 500, message: 'De AI-sleutel klopt niet (GEMINI_API_KEY).' }
-            : { ok: false, status: 502, message: `De AI gaf een fout (${res.status}).` };
-      continue;
-    }
+    // Model bestaat niet (meer), is niet gratis, te druk of aan zijn limiet: firstGood probeert het volgende.
+    console.log(`gemini ${model}: ${res.status} na ${Date.now() - t} ms ${body.slice(0, 300)}`);
+    if (res.status === 429) return { ok: false, status: 429, message: 'De gratis AI-limiet is even bereikt. Probeer het over een paar minuten opnieuw.' };
+    if (res.status === 400 && /API key/i.test(body)) return { ok: false, status: 500, message: 'De AI-sleutel klopt niet (GEMINI_API_KEY).' };
+    if (res.status === 503) return { ok: false, status: 503, message: 'Het is nu te druk bij Google. Probeer het over een paar minuten opnieuw.' };
     return { ok: false, status: 502, message: `De AI gaf een fout (${res.status}).` };
-  }
-  return last;
+  };
+  const r = await firstGood(models, ask, { staggerMs: images.length > 2 ? STAGGER_MANY_MS : STAGGER_MS, deadlineMs: DEADLINE_MS });
+  if (!r.ok) console.log(`gemini: niets gelukt (${r.status})`);
+  return r.ok ? { ok: true, data: r.value, model: r.model } : r;
 }
 
 /**
