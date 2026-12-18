@@ -18,7 +18,9 @@ export type IconName =
   | 'edit'
   | 'camera'
   | 'image'
-  | 'grip';
+  | 'grip'
+  | 'refresh'
+  | 'download';
 
 type Props = { name: IconName; size?: number; color: string; fill?: string; strokeWidth?: number };
 
@@ -37,6 +39,12 @@ export function Icon({ name, size = 24, color, fill = 'none', strokeWidth = 2 }:
           <Circle cx="15" cy="18" r="1.4" fill={color} stroke="none" />
         </>
       );
+      break;
+    case 'refresh':
+      body = <Path {...common} d="M20 11a8 8 0 0 0-14.3-4L3 9.5M3 4v5.5h5.5M4 13a8 8 0 0 0 14.3 4l2.7-2.5M21 20v-5.5h-5.5" />;
+      break;
+    case 'download':
+      body = <Path {...common} d="M12 3v12M7 10.5l5 5 5-5M4 20h16" />;
       break;
     case 'home':
       body = <Path {...common} d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />;

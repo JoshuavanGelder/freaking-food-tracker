@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { aiFood, brandFood, labelFood, matchItem, parsePhotoResult, photoError, photoTotals, queriesFor, renameLabel, roundGrams } from './photofood.ts';
+import { aiFood, brandFood, canRetryPhoto, labelFood, matchItem, parsePhotoResult, photoError, photoTotals, queriesFor, renameLabel, roundGrams } from './photofood.ts';
 import type { PhotoItem } from './photofood.ts';
 import { nevoToFood, searchIn } from './nevo.ts';
 import type { NevoData } from './nevo.ts';
@@ -123,6 +123,11 @@ test('photoTotals en foutmeldingen', () => {
   assert.equal(photoError(429, { message: 'Limiet' }), 'Limiet');
   assert.match(photoError(401, null), /uitgelogd/);
   assert.match(photoError(500, 'x'), /500/);
+  // Opnieuw proberen: wel bij drukte of geen verbinding, niet bij een volle daglimiet of als je uitgelogd bent.
+  assert.equal(canRetryPhoto('ai'), true);
+  assert.equal(canRetryPhoto(undefined), true);
+  assert.equal(canRetryPhoto('limit'), false);
+  assert.equal(canRetryPhoto('not_signed_in'), false);
 });
 
 test('beschrijving: kiwi, banaan en andere stuks koppelen aan NEVO', () => {

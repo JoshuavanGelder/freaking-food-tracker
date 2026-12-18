@@ -13,7 +13,9 @@ te volgen en gewicht bij te houden. Eigenaar: Joshua van Gelder (Nederlands; ant
   tenzij hij erom vraagt. Code intypen werkt wel.
 
 ## Bouwen en controleren (sandbox zonder npm)
-- `npm install` werkt lokaal niet (registry 403). Wel beschikbaar: node 22, globale `tsc`, python3 + openpyxl.
+- `npm install` werkte eerst niet (registry 403); sinds dec 2026 wel. Doe het in een kopie buiten de repo (bijv. `/tmp/ci/app`):
+  `npm install --legacy-peer-deps`, `npx expo install --fix -- --legacy-peer-deps`, `npx tsc --noEmit`, `npx expo prebuild
+  --platform android --no-install` (rechten in het manifest nakijken) en `npx expo export --platform android`. Gradle kan alleen in CI.
 - Logica-tests: `npm test` (node --experimental-strip-types --test). Tests importeren met `.ts`-extensie.
 - **Runtime-imports tussen `src/logic/*.ts` bestanden vermijden** (alleen `import type`), anders werken de
   node-tests niet (extensieloze import) — daarom staat bv. `NEVO_MICRO_ORDER` dubbel in nevo.ts (test bewaakt dat).
@@ -123,6 +125,10 @@ te volgen en gewicht bij te houden. Eigenaar: Joshua van Gelder (Nederlands; ant
   Google blijft soms ook gewoon stil (dec 2026: 504 na 150 s, want zonder grens kwam het volgende model nooit aan de beurt).
   `race.ts` (`firstGood`, getest): na 20 s stilte (25 s bij 3+ foto's) start het volgende model ernaast, eerste bruikbare antwoord
   wint, uiterlijk 90 s. Bij uitrollen dus **drie** bestanden meesturen: index.ts, lookup.ts, race.ts. Logs tonen model + duur.
+  Mislukt het (of wordt er niets herkend), dan toont PhotoScreen de foto met "Opnieuw met deze foto" (zelfde foto, huidige tekst als
+  hint; niet bij `canRetryPhoto` = false: daglimiet op of uitgelogd) en bij een net gemaakte foto "Foto bewaren op je telefoon"
+  (`src/savePhoto.ts`, `expo-media-library` `Asset.create`, map Pictures; vanaf Android 11 zonder toestemming). De leesrechten op foto's
+  staan bewust uit via `blockedPermissions` in app.config.js; de galerij-kiezer heeft ze niet nodig.
   Etiket of screenshot met voedingswaarden (bijv. bezorgapp): de AI neemt de getallen over (`etiket: true`, `per_portie`,
   extra `vezels`/`verzadigd_vet`/`suikers`/`zout`). `labelItem` in photofood.ts: per 100 g zo overnemen; per portie mét gewicht
   omrekenen; per portie zónder gewicht (of > 900 kcal/100 g) → `servingOnly`. `labelFood` maakt product `label:<naam>-<kcal>`
@@ -136,7 +142,7 @@ te volgen en gewicht bij te houden. Eigenaar: Joshua van Gelder (Nederlands; ant
   $14/1000). Daarom zoekt `lookupBrands` alleen op met secret `GEMINI_SEARCH_KEY` (sleutel van een apart Google-project mét
   betaling) of `WEB_LOOKUP=on` (dan met `GEMINI_API_KEY`); modellen `gemini-3.5-flash-lite`, `gemini-3.5-flash` (of
   `GEMINI_SEARCH_MODELS`); zonder `responseSchema`, JSON uit de tekst. Pure hulpfuncties + tests in
-  `supabase/functions/food-photo/lookup.ts` (in `npm test`; bij uitrollen beide bestanden meesturen). Waarden worden gecontroleerd
+  `supabase/functions/food-photo/lookup.ts` (in `npm test`; bij uitrollen alle drie de bestanden meesturen). Waarden worden gecontroleerd
   (kcal ≈ 4E+4K+9V). Gevonden → `opgezocht`, `bron`, `portie_gram`, gram = aantal × stuksgewicht. App: `brandFood` → product
   `merk:<merk-naam>` (bron "Merkproduct", gaat vóór NEVO; eigen product met dezelfde naam wint, behalve een onaangepaste eerdere
   AI-schatting `isStaleAiFood` (`merk:` of `ai:` met notitie "Schatting door de AI…"; telt niet mee in `mine`); bewerken in ManualScreen haalt de notitie weg); met `portie_gram` blijven de grammen

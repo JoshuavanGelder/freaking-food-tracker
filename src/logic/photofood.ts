@@ -424,6 +424,11 @@ export function photoTotals(list: { food: Food; grams: number }[]): { kcal: numb
 }
 
 /** Nederlandse foutmelding voor een antwoord van de functie dat niet goed ging. */
+/** Heeft meteen opnieuw proberen zin? Niet als je daglimiet op is of als je moet inloggen. */
+export function canRetryPhoto(code: string | undefined): boolean {
+  return code !== 'limit' && code !== 'not_signed_in';
+}
+
 export function photoError(status: number, body: unknown): string {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   const msg = typeof b.message === 'string' ? b.message : '';

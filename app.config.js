@@ -23,6 +23,8 @@ module.exports = {
         backgroundColor: '#15803D',
       },
       softwareKeyboardLayoutMode: 'resize',
+      // expo-media-library gebruiken we alleen om een gemaakte foto te bewaren: de app hoeft je andere foto's niet te zien.
+      blockedPermissions: ['android.permission.READ_MEDIA_VISUAL_USER_SELECTED', 'android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VIDEO', 'android.permission.READ_MEDIA_AUDIO'],
     },
     plugins: [
       [
@@ -40,6 +42,7 @@ module.exports = {
           microphonePermission: false,
         },
       ],
+      ['expo-media-library', { granularPermissions: [] }],
       // Deze drie vraagt 'expo install --fix' (nieuwere Expo-tool) om in de config te staan; zonder faalt de build.
       'expo-sharing',
       'expo-status-bar',

@@ -3,6 +3,7 @@
 // en je eigen producten; alleen als daar niets bij past, gebruiken we de schatting van de AI.
 // Foto van een etiket of een screenshot met voedingswaarden: dan gelden precies die waarden (bron "Van etiket"); de naam kun je
 // aanpassen en zonder portiegewicht tel je in porties. Merkproducten (Big Mac): eigen product met op internet opgezochte waarden.
+// Lukt het niet, dan kun je het opnieuw proberen met dezelfde foto of tekst, en een gemaakte foto in je galerij bewaren.
 // Met `barcode` (vanaf de scanner, als de barcode niet werkte): het herkende product wordt aan die barcode gekoppeld.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -13,8 +14,9 @@ import { nl } from '../logic/calc';
 import { Food, unitOf } from '../logic/off';
 import { nevoToFood, searchIn } from '../logic/nevo';
 import { searchMine } from '../logic/mine';
-import { Confidence, Finders, MatchSource, PhotoItem, matchAll, matchItem, parsePhotoResult, photoTotals, renameLabel } from '../logic/photofood';
+import { Confidence, Finders, MatchSource, PhotoItem, canRetryPhoto, matchAll, matchItem, parsePhotoResult, photoTotals, renameLabel } from '../logic/photofood';
 import { NEVO } from '../data/nevo';
+import { savePhotoToGallery } from '../savePhoto';
 import { cloudConfigured, recognizeFood, useCloudStatus } from '../cloud';
 import { MEALS, MealId, itemsKey, mealLabel, useApp } from '../store';
 import { useNav } from '../nav';
@@ -56,8 +58,13 @@ const MAX_PHOTOS = 8;
 type Phase =
   | { kind: 'start' }
   | { kind: 'busy'; uris: string[] }
-  | { kind: 'result'; uris: string[]; title: string; note: string; hiddenFat: boolean; used: number | null; limit: number | null }
-  | { kind: 'error'; message: string };
+  | { kind: 'result'; uris: string[]; empty: boolean; title: string; note: string; hiddenFat: boolean; used: number | null; limit: number | null }
+  | { kind: 'error'; message: string; retry: boolean };
+
+/** De laatste poging, om hem opnieuw te kunnen doen. `taken` = net gemaakt met de camera (staat dus nog niet in je galerij). */
+type Attempt = { uris: string[]; getImages: () => Promise<string[]>; taken: boolean };
+/** Een foto in je galerij bewaren: bezig, gelukt of mislukt (met uitleg). */
+type Saved = { uri: string; state: 'busy' | 'done' | 'bad'; message?: string };
 
 let counter = 0;
 const nextKey = () => `l${++counter}`;
@@ -98,6 +105,8 @@ export function PhotoScreen({ meal: startMeal, date, text, barcode }: { meal: Me
   const [lines, setLines] = useState<Line[]>([]);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [attempt, setAttempt] = useState<Attempt | null>(null);
+  const [saved, setSaved] = useState<Saved | null>(null);
   /** Welke regel aan de barcode wordt gekoppeld (alleen met `barcode`). */
   const [linkKey, setLinkKey] = useState<string | null>(null);
 
@@ -112,7 +121,9 @@ export function PhotoScreen({ meal: startMeal, date, text, barcode }: { meal: Me
   const signedIn = !!cloud.email;
 
   /** Stuurt een foto (base64) of alleen de beschrijving naar de AI en zet het resultaat klaar om na te kijken. */
-  const recognize = async (uris: string[], getImages: () => Promise<string[]>) => {
+  const recognize = async (a: Attempt) => {
+    const { uris, getImages } = a;
+    setAttempt(a);
     setPhase({ kind: 'busy', uris });
     setLines([]);
     setOpenKey(null);
@@ -127,15 +138,31 @@ export function PhotoScreen({ meal: startMeal, date, text, barcode }: { meal: Me
       setLines(next);
       // Voor de barcode: liefst het product van het etiket, anders het eerste.
       setLinkKey((next.find((l) => l.source === 'label') ?? next[0])?.key ?? null);
-      setPhase({ kind: 'result', uris, title: result.title, note: result.note, hiddenFat: result.hiddenFat, used: reply.used, limit: reply.limit });
+      setPhase({ kind: 'result', uris, empty: !next.length, title: result.title, note: result.note, hiddenFat: result.hiddenFat, used: reply.used, limit: reply.limit });
     } catch (e: any) {
-      setPhase({ kind: 'error', message: e?.message ?? 'Herkennen lukte niet. Probeer het opnieuw.' });
+      setPhase({ kind: 'error', message: e?.message ?? 'Herkennen lukte niet. Probeer het opnieuw.', retry: canRetryPhoto(e?.code) });
     }
   };
 
   const describe = () => {
     if (hint.trim().length < 2) return;
-    recognize([], async () => []);
+    recognize({ uris: [], getImages: async () => [], taken: false });
+  };
+
+  /** Dezelfde foto('s) nog een keer, met de tekst die er nu staat als hint. */
+  const retry = () => {
+    if (attempt?.uris.length) recognize(attempt);
+    else describe();
+  };
+
+  const savePhoto = async (uri: string) => {
+    setSaved({ uri, state: 'busy' });
+    try {
+      await savePhotoToGallery(uri);
+      setSaved({ uri, state: 'done' });
+    } catch (e: any) {
+      setSaved({ uri, state: 'bad', message: e?.message ?? 'onbekende fout' });
+    }
   };
 
   // Vanuit het zoekveld ("Laat de AI dit invullen") meteen starten.
@@ -151,7 +178,7 @@ export function PhotoScreen({ meal: startMeal, date, text, barcode }: { meal: Me
       if (from === 'camera') {
         const p = await ImagePicker.requestCameraPermissionsAsync();
         if (!p.granted) {
-          setPhase({ kind: 'error', message: 'De app mag de camera niet gebruiken. Zet het aan bij de app-instellingen van Android, of kies een foto uit je galerij.' });
+          setPhase({ kind: 'error', message: 'De app mag de camera niet gebruiken. Zet het aan bij de app-instellingen van Android, of kies een foto uit je galerij.', retry: false });
           return;
         }
       }
@@ -164,9 +191,9 @@ export function PhotoScreen({ meal: startMeal, date, text, barcode }: { meal: Me
       const res = from === 'camera' ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
       if (res.canceled || !res.assets?.length) return;
       const assets = res.assets.slice(0, MAX_PHOTOS);
-      await recognize(
-        assets.map((a) => a.uri),
-        async () => {
+      await recognize({
+        uris: assets.map((a) => a.uri),
+        getImages: async () => {
           const out: string[] = [];
           for (const a of assets) {
             const b = await shrink(a.uri, a.width, a.height);
@@ -174,9 +201,10 @@ export function PhotoScreen({ meal: startMeal, date, text, barcode }: { meal: Me
           }
           return out;
         },
-      );
+        taken: from === 'camera',
+      });
     } catch (e: any) {
-      setPhase({ kind: 'error', message: e?.message ?? 'Herkennen lukte niet. Probeer het opnieuw.' });
+      setPhase({ kind: 'error', message: e?.message ?? 'De camera of galerij openen lukte niet.', retry: false });
     }
   };
 
@@ -248,6 +276,45 @@ export function PhotoScreen({ meal: startMeal, date, text, barcode }: { meal: Me
     nav.replace({ name: 'product', food: linkFood, meal, date, linkedCode: barcode });
   };
 
+  // Na een mislukte poging: de foto (die ben je dus niet kwijt), opnieuw proberen en een gemaakte foto bewaren.
+  const photo = attempt?.taken ? attempt.uris[0] : undefined;
+  const photoSaved = saved && saved.uri === photo ? saved : null;
+  const canRetry = phase.kind === 'error' ? phase.retry : true;
+  const failed =
+    attempt && phase.kind !== 'busy' && phase.kind !== 'start' ? (
+      <>
+        {phase.kind === 'error' && attempt.uris.length ? <Thumbs uris={attempt.uris} height={attempt.uris.length > 1 ? 90 : 160} /> : null}
+        {canRetry ? (
+          <Button
+            label={attempt.uris.length > 1 ? 'Opnieuw met deze foto’s' : attempt.uris.length ? 'Opnieuw met deze foto' : 'Opnieuw proberen'}
+            icon="refresh"
+            small
+            disabled={!attempt.uris.length && hint.trim().length < 2}
+            onPress={retry}
+          />
+        ) : null}
+        {photo && photoSaved?.state !== 'done' ? (
+          <Button
+            label={photoSaved?.state === 'busy' ? 'Bewaren…' : 'Foto bewaren op je telefoon'}
+            icon="download"
+            variant="outline"
+            small
+            disabled={photoSaved?.state === 'busy'}
+            onPress={() => savePhoto(photo)}
+          />
+        ) : null}
+        {photoSaved?.state === 'done' ? (
+          <T size={13} weight="semibold" color={C.accent} style={{ textAlign: 'center' }}>
+            Bewaard in je galerij. Je kunt hem later kiezen via Galerij.
+          </T>
+        ) : photoSaved?.state === 'bad' ? (
+          <T size={13} color={C.warn} style={{ lineHeight: 19 }}>
+            Bewaren lukte niet: {photoSaved.message}
+          </T>
+        ) : null}
+      </>
+    ) : null;
+
   if (!cloudConfigured || !signedIn) {
     return (
       <Screen>
@@ -276,6 +343,7 @@ export function PhotoScreen({ meal: startMeal, date, text, barcode }: { meal: Me
               <T size={14} color={C.soft} style={{ lineHeight: 20 }}>
                 {phase.message}
               </T>
+              {failed}
             </Card>
           ) : barcode ? (
             <Card style={{ backgroundColor: C.accentTint, shadowOpacity: 0, elevation: 0, gap: 4 }}>
@@ -317,7 +385,13 @@ export function PhotoScreen({ meal: startMeal, date, text, barcode }: { meal: Me
               }}
             />
           </View>
-          <Button label="Herken tekst" icon="edit" disabled={hint.trim().length < 2} onPress={describe} />
+          <Button
+            label="Herken tekst"
+            icon="edit"
+            variant={phase.kind === 'error' ? 'outline' : 'primary'}
+            disabled={hint.trim().length < 2}
+            onPress={describe}
+          />
           <T size={13} weight="semibold" color={C.muted} style={{ textAlign: 'center', marginVertical: 2 }}>
             of met een foto, of met meerdere uit je galerij (je tekst geldt dan als hint)
           </T>
@@ -368,6 +442,8 @@ export function PhotoScreen({ meal: startMeal, date, text, barcode }: { meal: Me
               </T>
             </Card>
           ) : null}
+
+          {phase.empty && !lines.length ? <Card>{failed}</Card> : null}
 
           {lines.map((l) => (
             <LineCard

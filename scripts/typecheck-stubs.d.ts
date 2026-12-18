@@ -18,6 +18,7 @@ declare module 'react' {
 declare module 'react/jsx-runtime' { export const jsx: any; export const jsxs: any; export const Fragment: any; }
 declare namespace JSX { interface IntrinsicElements { [k: string]: any } interface Element {} interface ElementChildrenAttribute { children: {} } }
 declare module 'react-native' {
+  export const Platform: { OS: string; Version: number | string };
   export const Linking: { openURL(url: string): Promise<any> };
   export const Share: { share(c: { message: string; title?: string }): Promise<any> };
   export const AppState: { addEventListener(type: 'change', cb: (state: 'active' | 'background' | 'inactive' | 'unknown' | 'extension') => void): { remove(): void } };
@@ -47,6 +48,8 @@ declare module 'expo-file-system' {
   export class Directory { constructor(...parts: any[]); readonly uri: string; createFile(name: string, mimeType: string | null): File; static pickDirectoryAsync(initialUri?: string): Promise<Directory>; }
   export const Paths: { cache: any; document: any };
 }
+declare function require(name: string): any;
+declare module 'expo-media-library' { export class Asset { static create(filePath: string): Promise<Asset>; } export function requestPermissionsAsync(writeOnly?: boolean, granular?: ('audio' | 'photo' | 'video')[]): Promise<{ granted: boolean }>; }
 declare module 'expo-sharing' { export function isAvailableAsync(): Promise<boolean>; export function shareAsync(url: string, o?: { mimeType?: string; dialogTitle?: string; UTI?: string }): Promise<void>; }
 declare module '@react-native-community/datetimepicker' { export const DateTimePickerAndroid: { open(o: { value: Date; mode: 'date' | 'time'; maximumDate?: Date; onChange: (event: { type: string }, date?: Date) => void }): void }; }
 declare module 'expo-image-manipulator' { const x: any; export = x; }

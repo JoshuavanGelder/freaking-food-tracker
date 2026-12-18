@@ -97,6 +97,8 @@ class CloudError extends Error {
   constructor(
     message: string,
     public status = 0,
+    /** Korte foutcode van de server (bijv. 'limit'), als die er is. */
+    public code = '',
   ) {
     super(message);
   }
@@ -475,6 +477,6 @@ export async function recognizeFood(images: string[], hint: string): Promise<Pho
   } catch {
     body = text;
   }
-  if (!res.ok) throw new CloudError(photoError(res.status, body), res.status);
+  if (!res.ok) throw new CloudError(photoError(res.status, body), res.status, typeof body?.error === 'string' ? body.error : '');
   return { result: body?.result, used: Number(body?.used) || null, limit: Number(body?.limit) || null };
 }
